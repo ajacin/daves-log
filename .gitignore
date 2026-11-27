@@ -128,3 +128,19 @@ dist
 .yarn/build-state.yml
 .yarn/install-state.gz
 .pnp.*
+
+# ---------------------------------------------------------------------------
+# Create React App build output.
+#
+# `netlify.toml` runs `npm run build` and publishes `build/` on deploy, so the
+# directory is always regenerated from public/ and must never be committed.
+# Ignored wholesale; nothing under build/ is tracked.
+# ---------------------------------------------------------------------------
+/build/
+
+# Scratch files from editing sessions - working notes, not source.
+final_edits.json
+
+# A clone of this repo placed inside it (occurred once and doubled every
+# `git status` count). This should never exist; the comment is the reminder.
+/daves-log/
