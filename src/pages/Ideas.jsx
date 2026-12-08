@@ -1,4 +1,5 @@
-import { useEffect, useState, useRef, useMemo, useCallback } from "react";
+import { useEffect, useLayoutEffect, useState, useRef, useMemo, useCallback } from "react";
+import { createPortal } from "react-dom";
 import { useUser } from "../lib/context/user";
 import { useIdeas } from "../lib/context/ideas";
 import { AITaskGenerator } from "../components/tasks/AITaskGenerator";
@@ -13,7 +14,7 @@ import {
   mergeTags,
   normalizeSeverity,
 } from "../lib/utils/taskSyntax";
-import { getTaskBackgroundColor } from "../lib/utils/tagColors";
+import { getTaskBackgroundColor, normalizePaletteColor } from "../lib/utils/tagColors";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import {
   faCheck,
@@ -29,14 +30,26 @@ import {
   faTimes,
   faChevronLeft,
   faChevronRight,
-  faChevronDown,
   faInfoCircle,
   faUpload,
   faWandMagicSparkles,
   faBriefcase,
   faCopy,
   faArrowUp,
-  faArrowDown
+  faArrowDown,
+  faArrowRight,
+  faPlus,
+  faCalendarAlt,
+  faCalendarDay,
+  faCalendarPlus,
+  faCalendarWeek,
+  faClock,
+  faExclamationCircle,
+  faInbox,
+  faTag,
+  faLink,
+  faExternalLinkAlt,
+  faListCheck
 } from "@fortawesome/free-solid-svg-icons";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import toast from 'react-hot-toast';
@@ -145,7 +158,7 @@ function TaskTag({ tag, onRemove, readOnly = false }) {
 }
 
 // Quick Add Task Component — inline, minimal, TeuxDeux-like
-function QuickAddTask({ onAdd, placeholder = "Add…" }) {
+function QuickAddTask({ onAdd, placeholder = "Add a task…", inputRef: externalInputRef }) {
   const [title, setTitle] = useState("");
   const [isExpanded, setIsExpanded] = useState(false);
   const [description, setDescription] = useState("");
@@ -156,7 +169,8 @@ function QuickAddTask({ onAdd, placeholder = "Add…" }) {
   const [subtasks, setSubtasks] = useState([]);
   const [newSubtaskInput, setNewSubtaskInput] = useState("");
   const [severity, setSeverity] = useState(DEFAULT_SEVERITY);
-  const inputRef = useRef(null);
+  const internalInputRef = useRef(null);
+  const inputRef = externalInputRef || internalInputRef;
   const expandedFooterRef = useRef(null);
 
   useEffect(() => {
@@ -250,33 +264,40 @@ function QuickAddTask({ onAdd, placeholder = "Add…" }) {
   };
 
   return (
-    <div className="border-b border-td-border">
-      <form onSubmit={handleSubmit}>
-        <div className="py-1.5 px-1">
+    <div className="px-3 pt-3">
+      <form
+        onSubmit={handleSubmit}
+        className={`quick-add-box rounded-lg border border-td-border bg-white transition-colors focus-within:border-td-border-strong ${
+          isExpanded ? 'p-2.5' : 'px-3 py-2'
+        }`}
+      >
+        <div className="flex items-center gap-2">
+          <FontAwesomeIcon icon={faPlus} className="h-3 w-3 shrink-0 text-td-faint" aria-hidden />
           <input
             ref={inputRef}
             type="text"
             value={title}
             onChange={(e) => setTitle(e.target.value)}
             onKeyDown={handleKeyDown}
-            onFocus={() => {}}
             placeholder={placeholder}
-            className="w-full text-td-base border-none outline-none bg-transparent placeholder-td-faint"
+            aria-label="Add a task"
+            className="min-w-0 flex-1 bg-transparent text-td-sm text-td-text outline-none placeholder-td-faint"
           />
+        </div>
 
-          {/* Expand link */}
-          {title.trim() && !isExpanded && (
-            <button
-              type="button"
-              onClick={() => setIsExpanded(true)}
-              className="text-td-xs text-td-faint hover:text-td-muted mt-0.5"
-            >
-              + details
-            </button>
-          )}
+        {/* Expand link */}
+        {title.trim() && !isExpanded && (
+          <button
+            type="button"
+            onClick={() => setIsExpanded(true)}
+            className="mt-1 pl-5 text-td-xs text-td-faint hover:text-td-muted"
+          >
+            + details
+          </button>
+        )}
 
-          {isExpanded && (
-            <div className="mt-2 space-y-2 pb-1">
+        {isExpanded && (
+          <div className="mt-2 space-y-2">
               <textarea
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
@@ -418,7 +439,7 @@ function QuickAddTask({ onAdd, placeholder = "Add…" }) {
               {/* Actions — sticky, compact row (visible on small screens without a tall chrome bar) */}
               <div
                 ref={expandedFooterRef}
-                className="sticky bottom-0 z-[2] -mx-1 px-2 py-1 mt-1 pb-[max(0.125rem,env(safe-area-inset-bottom))] bg-td-bg/98 border-t border-td-border flex justify-between items-center gap-2"
+                className="sticky bottom-0 z-[2] -mx-2.5 px-2.5 py-1 mt-1 pb-[max(0.125rem,env(safe-area-inset-bottom))] bg-white border-t border-td-border flex justify-between items-center gap-2"
               >
                 <button
                   type="button"
@@ -447,17 +468,18 @@ function QuickAddTask({ onAdd, placeholder = "Add…" }) {
               </div>
             </div>
           )}
-        </div>
       </form>
     </div>
   );
 }
 
 // Task Row Component — flat row, not a card
-function TaskItem({ task, onToggleComplete, onEdit, onDelete, onQuickDateUpdate, onToggleSubtask, isProcessing }) {
+function TaskItem({ task, onToggleComplete, onEdit, onDelete, onQuickDateUpdate, onSetDate, onMove, moveTargets = [], onToggleSubtask, isProcessing }) {
   const [isMenuOpen, setIsMenuOpen] = useState(false);
-  const [isHovered, setIsHovered] = useState(false);
+  const [menuPosition, setMenuPosition] = useState({ top: 0, left: 0 });
+  const [submenu, setSubmenu] = useState(null);
   const [isExpanded, setIsExpanded] = useState(false);
+  const menuButtonRef = useRef(null);
   const menuRef = useRef(null);
   const { tagColors, fallbackTagColor } = useSettings();
 
@@ -474,18 +496,75 @@ function TaskItem({ task, onToggleComplete, onEdit, onDelete, onQuickDateUpdate,
   const hasExpandableContent = Boolean(task.description?.trim()) || parsedSubtasks.length > 0;
 
   useEffect(() => {
+    if (!isMenuOpen) return;
+
     const handleClickOutside = (event) => {
-      if (menuRef.current && !menuRef.current.contains(event.target)) {
+      if (
+        menuRef.current?.contains(event.target) ||
+        menuButtonRef.current?.contains(event.target)
+      ) {
+        return;
+      }
+      setIsMenuOpen(false);
+    };
+    const handleEscape = (event) => {
+      if (event.key === 'Escape') {
         setIsMenuOpen(false);
+        setSubmenu(null);
       }
     };
+    const handleViewportChange = () => setIsMenuOpen(false);
+
     document.addEventListener('mousedown', handleClickOutside);
     document.addEventListener('touchstart', handleClickOutside);
+    document.addEventListener('keydown', handleEscape);
+    window.addEventListener('resize', handleViewportChange);
+    window.addEventListener('scroll', handleViewportChange, true);
+
     return () => {
       document.removeEventListener('mousedown', handleClickOutside);
       document.removeEventListener('touchstart', handleClickOutside);
+      document.removeEventListener('keydown', handleEscape);
+      window.removeEventListener('resize', handleViewportChange);
+      window.removeEventListener('scroll', handleViewportChange, true);
     };
-  }, []);
+  }, [isMenuOpen]);
+
+  useLayoutEffect(() => {
+    if (!isMenuOpen || !menuRef.current) return;
+
+    const rect = menuRef.current.getBoundingClientRect();
+    setMenuPosition((prev) => ({
+      top: Math.min(Math.max(8, prev.top), Math.max(8, window.innerHeight - rect.height - 8)),
+      left: Math.min(Math.max(8, prev.left), Math.max(8, window.innerWidth - rect.width - 8)),
+    }));
+  }, [isMenuOpen, submenu]);
+
+  const openMenu = (event) => {
+    event?.preventDefault?.();
+    event?.stopPropagation?.();
+
+    const isContextMenu = event?.type === 'contextmenu';
+    const rect = isContextMenu
+      ? { right: event.clientX, bottom: event.clientY }
+      : menuButtonRef.current.getBoundingClientRect();
+    const width = 208;
+
+    setMenuPosition({
+      top: rect.bottom + 4,
+      left: Math.min(
+        Math.max(8, rect.right - width),
+        Math.max(8, window.innerWidth - width - 8)
+      ),
+    });
+    setSubmenu(null);
+    setIsMenuOpen(true);
+  };
+
+  const closeMenu = () => {
+    setIsMenuOpen(false);
+    setSubmenu(null);
+  };
 
   const handleContentClick = () => {
     if (!hasExpandableContent) return;
@@ -521,52 +600,81 @@ function TaskItem({ task, onToggleComplete, onEdit, onDelete, onQuickDateUpdate,
     e.currentTarget.style.opacity = '1';
   };
 
-  const formatDate = (dateStr) => {
-    try {
-      const d = parseDueDateToLocal(dateStr);
-      if (!d) return '';
-      return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-    } catch { return ''; }
-  };
-
   const severity = normalizeSeverity(task.severity);
-  const rowBackground = getTaskBackgroundColor(task, tagColors, fallbackTagColor, {
-    hovered: isHovered && !task.completed,
-  });
+  const rowBackground = getTaskBackgroundColor(task, tagColors, fallbackTagColor);
+
+  const subtaskCount = parsedSubtasks.length;
+  const subtaskDone = parsedSubtasks.filter((item) => item.done).length;
+  const subtaskPercent = subtaskCount > 0 ? Math.round((subtaskDone / subtaskCount) * 100) : 0;
+
+  const dueDate = parseDueDateToLocal(task.dueDate);
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const tomorrow = new Date(today);
+  tomorrow.setDate(tomorrow.getDate() + 1);
+
+  const isToday = Boolean(dueDate && dueDate.getTime() === today.getTime());
+  const isTomorrow = Boolean(dueDate && dueDate.getTime() === tomorrow.getTime());
+
+  const dateLabel = (() => {
+    if (!dueDate) return '';
+    const monthDay = dueDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+    if (isToday) return `Today, ${monthDay}`;
+    if (isTomorrow) return `Tomorrow, ${monthDay}`;
+    return monthDay;
+  })();
+
+  const linkChips = useMemo(() => {
+    const urls = new Set(
+      (`${task.title || ''} ${task.description || ''}`.match(/https?:\/\/[^\s]+/g) || [])
+    );
+
+    return Array.from(urls)
+      .slice(0, 3)
+      .map((url) => {
+        try {
+          return { url, domain: new URL(url).hostname.replace(/^www\./, '') };
+        } catch {
+          return null;
+        }
+      })
+      .filter(Boolean);
+  }, [task.title, task.description]);
 
   return (
     <div
       draggable={!task.completed}
       onDragStart={handleDragStart}
       onDragEnd={handleDragEnd}
-      onMouseEnter={() => setIsHovered(true)}
-      onMouseLeave={() => setIsHovered(false)}
+      onContextMenu={openMenu}
       data-severity={severity}
       style={{ backgroundColor: rowBackground }}
-      className={`group flex items-start gap-2 py-1.5 px-2 transition-colors duration-150 border-b border-td-border ${
-        task.completed ? 'opacity-55' : ''
+      className={`task-card group flex items-start gap-2.5 rounded-[10px] border border-td-border p-3 transition-[box-shadow,opacity] duration-150 ${
+        task.completed ? 'opacity-60' : ''
       } ${!task.completed ? 'cursor-move' : 'cursor-default'}`}
     >
-      {/* Checkbox — small ring */}
+      {/* Checkbox — circular, 18px */}
       <button
+        type="button"
         onClick={() => onToggleComplete(task.$id)}
         disabled={isProcessing}
-        className={`mt-0.5 w-3.5 h-3.5 rounded-full border flex-shrink-0 flex items-center justify-center transition-colors ${
+        aria-label={task.completed ? `Mark "${task.title}" incomplete` : `Mark "${task.title}" complete`}
+        className={`mt-0.5 flex h-[18px] w-[18px] flex-shrink-0 items-center justify-center rounded-full border-[1.5px] transition-all duration-150 ${
           isProcessing
-            ? 'opacity-50 cursor-not-allowed border-td-border'
+            ? 'cursor-not-allowed border-td-border opacity-50'
             : task.completed
               ? 'border-td-muted bg-td-muted'
               : 'border-td-border-strong hover:border-td-text'
         }`}
       >
         {task.completed && (
-          <FontAwesomeIcon icon={faCheck} className="h-2 w-2 text-white" />
+          <FontAwesomeIcon icon={faCheck} className="h-2.5 w-2.5 text-white" />
         )}
       </button>
 
       {/* Main content — tap/click to expand description & checklist */}
       <div
-        className={`flex-1 min-w-0 outline-none ${hasExpandableContent ? 'cursor-pointer' : ''}`}
+        className={`min-w-0 flex-1 outline-none ${hasExpandableContent ? 'cursor-pointer' : ''}`}
         onClick={handleContentClick}
         onKeyDown={handleContentKeyDown}
         role={hasExpandableContent ? 'button' : undefined}
@@ -574,60 +682,110 @@ function TaskItem({ task, onToggleComplete, onEdit, onDelete, onQuickDateUpdate,
         aria-expanded={hasExpandableContent ? isExpanded : undefined}
         aria-label={hasExpandableContent ? (isExpanded ? 'Collapse task details' : 'Expand task details') : undefined}
       >
-        <div className="flex items-start gap-1">
-          {hasExpandableContent && (
-            <span className="text-td-faint mt-0.5 flex-shrink-0" aria-hidden>
-              <FontAwesomeIcon icon={isExpanded ? faChevronDown : faChevronRight} className="h-2.5 w-2.5" />
-            </span>
-          )}
-          <div className="min-w-0 flex-1">
-            <span className={`text-td-base ${task.completed ? 'line-through text-td-faint' : 'text-td-text'}`}>
-              {task.title}
-            </span>
-            {/* Inline meta: date + recurrence + tags */}
-            {(task.dueDate || (task.tags && task.tags.length > 0)) && (
-              <div className="flex items-center gap-2 mt-0.5">
-                {task.dueDate && (
-                  <span className={`text-td-xs whitespace-nowrap ${isOverdue ? 'text-red-500' : 'text-td-faint'}`}>
-                    {formatDate(task.dueDate)}
-                    {task.recurrence && (
-                      <span className="ml-0.5">
-                        <FontAwesomeIcon icon={faSync} className="h-2 w-2" />
-                      </span>
-                    )}
-                  </span>
-                )}
-                {task.tags && task.tags.length > 0 && (
-                  <span className="text-td-xs text-td-faint whitespace-nowrap">
-                    <span className="sm:hidden">{task.tags[0]}{task.tags.length > 1 && ` +${task.tags.length - 1}`}</span>
-                    <span className="hidden sm:inline">{task.tags.slice(0, 2).join(', ')}{task.tags.length > 2 && ` +${task.tags.length - 2}`}</span>
-                  </span>
-                )}
-              </div>
+        <p
+          className={`text-[14px] font-medium leading-snug md:text-[15px] ${
+            task.completed ? 'line-through text-td-faint' : 'text-td-text'
+          } ${isExpanded ? 'break-words' : 'line-clamp-3 break-words'}`}
+        >
+          {task.title}
+        </p>
+
+        {(task.dueDate || (task.tags && task.tags.length > 0)) && (
+          <div className="mt-2 flex flex-wrap items-center gap-1.5">
+            {task.dueDate && (
+              <span
+                className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium ${
+                  isOverdue
+                    ? 'border-red-200 bg-red-50 text-red-600'
+                    : 'border-td-border bg-white/70 text-td-muted'
+                }`}
+              >
+                <FontAwesomeIcon
+                  icon={isOverdue ? faClock : faCalendarAlt}
+                  className="h-2.5 w-2.5"
+                  aria-hidden
+                />
+                <span className="whitespace-nowrap">{dateLabel}</span>
+                {task.recurrence && <FontAwesomeIcon icon={faSync} className="h-2 w-2" aria-hidden />}
+              </span>
+            )}
+
+            {task.tags && task.tags.slice(0, 3).map((tag) => {
+              const tagColor = normalizePaletteColor(tagColors[tag]);
+              return (
+                <span
+                  key={tag}
+                  className="inline-flex items-center gap-1 rounded-md border border-td-border bg-white/70 px-2 py-1 text-[11px] font-medium text-td-muted"
+                >
+                  <span
+                    className="h-1.5 w-1.5 rounded-full"
+                    style={{ backgroundColor: tagColor || '#9ca3af' }}
+                    aria-hidden
+                  />
+                  {tag}
+                </span>
+              );
+            })}
+
+            {task.tags && task.tags.length > 3 && (
+              <span className="inline-flex items-center rounded-md border border-td-border bg-white/70 px-2 py-1 text-[11px] font-medium text-td-faint">
+                +{task.tags.length - 3}
+              </span>
             )}
           </div>
-        </div>
+        )}
 
-        {/* Description — one line collapsed, full when expanded */}
+        {subtaskCount > 0 && (
+          <div className="mt-2 flex items-center gap-2 text-[11px] text-td-muted">
+            <FontAwesomeIcon icon={faListCheck} className="h-3 w-3 shrink-0" aria-hidden />
+            <div className="h-1 min-w-0 flex-1 overflow-hidden rounded-full bg-td-border">
+              <div
+                className="h-full rounded-full bg-td-text transition-all"
+                style={{ width: `${subtaskPercent}%` }}
+                role="progressbar"
+                aria-valuemin={0}
+                aria-valuemax={subtaskCount}
+                aria-valuenow={subtaskDone}
+                aria-label={`${subtaskDone} of ${subtaskCount} subtasks complete`}
+              />
+            </div>
+            <span className="whitespace-nowrap tabular-nums">
+              {subtaskDone}/{subtaskCount} subtasks
+            </span>
+          </div>
+        )}
+
         {task.description && (
           <div
-            className={`text-td-xs text-td-faint mt-0.5 ${hasExpandableContent ? 'pl-4' : ''} ${isExpanded ? 'whitespace-pre-wrap break-words' : 'truncate'}`}
+            className={`mt-2 text-[12px] text-td-muted ${
+              isExpanded ? 'whitespace-pre-wrap break-words' : 'truncate'
+            }`}
           >
             {renderTextWithLinks(task.description)}
           </div>
         )}
 
-        {/* Subtasks — summary when collapsed, full checklist when expanded */}
-        {parsedSubtasks.length > 0 && !isExpanded && (
-          <span className="text-td-xs text-td-faint mt-0.5 inline-block pl-4">
-            [{parsedSubtasks.filter((i) => i.done).length}/{parsedSubtasks.length} items]
-          </span>
+        {linkChips.length > 0 && (
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            {linkChips.map(({ url, domain }) => (
+              <a
+                key={url}
+                href={url}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={(e) => e.stopPropagation()}
+                className="inline-flex items-center gap-1 rounded-md border border-td-border bg-white/80 px-2 py-1 text-[11px] font-medium text-td-muted hover:text-td-text"
+              >
+                <FontAwesomeIcon icon={faLink} className="h-2.5 w-2.5" aria-hidden />
+                {domain}
+                <FontAwesomeIcon icon={faExternalLinkAlt} className="h-2 w-2 text-td-faint" aria-hidden />
+              </a>
+            ))}
+          </div>
         )}
-        {isExpanded && parsedSubtasks.length > 0 && onToggleSubtask && (
-          <ul
-            className="mt-1.5 space-y-1 pl-4 list-none"
-            onClick={(e) => e.stopPropagation()}
-          >
+
+        {isExpanded && subtaskCount > 0 && onToggleSubtask && (
+          <ul className="mt-2 list-none space-y-1.5" onClick={(e) => e.stopPropagation()}>
             {parsedSubtasks.map((item, idx) => (
               <li key={idx} className="flex items-start gap-2">
                 <button
@@ -637,89 +795,226 @@ function TaskItem({ task, onToggleComplete, onEdit, onDelete, onQuickDateUpdate,
                     e.stopPropagation();
                     onToggleSubtask(task.$id, idx);
                   }}
-                  className={`mt-0.5 w-3.5 h-3.5 rounded-sm border flex-shrink-0 flex items-center justify-center ${
-                    task.completed || isProcessing ? 'opacity-50 cursor-not-allowed border-td-border' : 'border-td-border-strong hover:border-td-text'
+                  className={`mt-0.5 flex h-3.5 w-3.5 flex-shrink-0 items-center justify-center rounded-sm border ${
+                    task.completed || isProcessing
+                      ? 'cursor-not-allowed border-td-border opacity-50'
+                      : 'border-td-border-strong hover:border-td-text'
                   } ${item.done ? 'border-td-muted bg-td-muted' : ''}`}
                   aria-label={item.done ? `Mark "${item.text}" not done` : `Mark "${item.text}" done`}
                 >
-                  {item.done && (
-                    <FontAwesomeIcon icon={faCheck} className="h-2 w-2 text-white" />
-                  )}
+                  {item.done && <FontAwesomeIcon icon={faCheck} className="h-2 w-2 text-white" />}
                 </button>
-                <span className={`text-td-xs flex-1 pt-0.5 ${item.done ? 'line-through text-td-faint' : 'text-td-text'}`}>
+                <span
+                  className={`flex-1 pt-0.5 text-[12px] ${
+                    item.done ? 'line-through text-td-faint' : 'text-td-text'
+                  }`}
+                >
                   {item.text}
                 </span>
               </li>
             ))}
           </ul>
         )}
-
-        {/* Quick actions — fixed slot so hover does not shift layout */}
-        {!task.completed && (
-          <div
-            className={`flex flex-wrap gap-2 mt-1 pl-4 min-h-5 items-center transition-opacity duration-150 ease-out ${
-              isHovered || isMenuOpen ? 'opacity-100' : 'opacity-0 pointer-events-none'
-            }`}
-            onClick={(e) => e.stopPropagation()}
-            aria-hidden={!isHovered && !isMenuOpen}
-          >
-            {[
-              { label: 'Today', key: 'today' },
-              { label: 'Tomorrow', key: 'tomorrow' },
-              { label: '+7d', key: 'week' },
-              { label: '+30d', key: 'month' },
-            ].map(({ label, key }) => (
-              <button
-                key={key}
-                type="button"
-                tabIndex={isHovered || isMenuOpen ? 0 : -1}
-                onClick={() => onQuickDateUpdate(task.$id, key)}
-                className="text-td-xs text-td-faint hover:text-td-text transition-colors"
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-        )}
       </div>
 
-      {/* 3-dot menu — visible on hover */}
-      <div className="relative flex-shrink-0" ref={menuRef}>
+      {/* Unified action menu — portaled so it never clips */}
+      <div className="relative flex-shrink-0" ref={menuButtonRef}>
         <button
-          onClick={() => setIsMenuOpen(!isMenuOpen)}
-          className="p-1 text-td-faint hover:text-td-text"
+          type="button"
+          onClick={isMenuOpen ? closeMenu : openMenu}
+          aria-label={`Actions for ${task.title}`}
+          aria-haspopup="menu"
+          aria-expanded={isMenuOpen}
+          className="flex h-8 w-8 items-center justify-center rounded-md text-td-faint hover:bg-td-hover hover:text-td-text"
         >
-          <FontAwesomeIcon icon={faEllipsisV} className="h-3 w-3" />
+          <FontAwesomeIcon icon={faEllipsisV} className="h-3.5 w-3.5" />
         </button>
 
-        {isMenuOpen && (
-          <div className="absolute right-0 top-5 bg-white border border-td-border z-10 py-0.5 min-w-[80px]">
+        {isMenuOpen && createPortal(
+          <div
+            ref={menuRef}
+            role="menu"
+            aria-label={`Actions for ${task.title}`}
+            className="task-popover fixed z-[1200] overflow-y-auto rounded-lg border border-td-border bg-white py-1"
+            style={{
+              top: menuPosition.top,
+              left: menuPosition.left,
+              width: 208,
+              maxHeight: 'calc(100vh - 16px)',
+            }}
+          >
             <button
-              onClick={() => { onEdit(task); setIsMenuOpen(false); }}
-              className="w-full text-left px-2 py-1 text-td-sm text-td-text hover:bg-td-hover flex items-center gap-1.5"
+              type="button"
+              role="menuitem"
+              onClick={() => { onEdit(task); closeMenu(); }}
+              className="flex w-full items-center gap-2 px-3 py-2 text-left text-td-sm text-td-text hover:bg-td-hover"
             >
-              <FontAwesomeIcon icon={faEdit} className="h-2.5 w-2.5 text-td-muted" />
+              <FontAwesomeIcon icon={faEdit} className="h-3 w-3 text-td-muted" />
               Edit
             </button>
+
+            {moveTargets.length > 0 && (
+              <>
+                <button
+                  type="button"
+                  role="menuitem"
+                  aria-expanded={submenu === 'move'}
+                  onClick={() => setSubmenu(submenu === 'move' ? null : 'move')}
+                  className="flex w-full items-center gap-2 px-3 py-2 text-left text-td-sm text-td-text hover:bg-td-hover"
+                >
+                  <FontAwesomeIcon icon={faArrowRight} className="h-3 w-3 text-td-muted" />
+                  <span className="flex-1">Move to</span>
+                  <FontAwesomeIcon
+                    icon={faChevronRight}
+                    className={`h-2.5 w-2.5 text-td-faint transition-transform ${submenu === 'move' ? 'rotate-90' : ''}`}
+                  />
+                </button>
+                {submenu === 'move' && (
+                  <div className="border-t border-td-border py-1">
+                    {moveTargets.map((target) => (
+                      <button
+                        key={target.key}
+                        type="button"
+                        role="menuitem"
+                        onClick={async () => {
+                          if (onMove) await onMove(task.$id, target.key, target.targetDate);
+                          closeMenu();
+                        }}
+                        className="flex w-full items-center px-8 py-2 text-left text-td-sm text-td-text hover:bg-td-hover"
+                      >
+                        {target.title}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </>
+            )}
+
             <button
-              onClick={() => { onDelete(task.$id); setIsMenuOpen(false); }}
-              className="w-full text-left px-2 py-1 text-td-sm text-red-500 hover:bg-td-hover flex items-center gap-1.5"
+              type="button"
+              role="menuitem"
+              aria-expanded={submenu === 'date'}
+              onClick={() => setSubmenu(submenu === 'date' ? null : 'date')}
+              className="flex w-full items-center gap-2 px-3 py-2 text-left text-td-sm text-td-text hover:bg-td-hover"
             >
-              <FontAwesomeIcon icon={faTrash} className="h-2.5 w-2.5" />
+              <FontAwesomeIcon icon={faCalendarAlt} className="h-3 w-3 text-td-muted" />
+              <span className="flex-1">Due Date</span>
+              <FontAwesomeIcon
+                icon={faChevronRight}
+                className={`h-2.5 w-2.5 text-td-faint transition-transform ${submenu === 'date' ? 'rotate-90' : ''}`}
+              />
+            </button>
+            {submenu === 'date' && (
+              <div className="border-t border-td-border py-1">
+                {[
+                  { label: 'Today', key: 'today' },
+                  { label: 'Tomorrow', key: 'tomorrow' },
+                  { label: '+7d', key: 'week' },
+                  { label: '+30d', key: 'month' },
+                ].map(({ label, key }) => (
+                  <button
+                    key={key}
+                    type="button"
+                    role="menuitem"
+                    onClick={async () => {
+                      await onQuickDateUpdate(task.$id, key);
+                      closeMenu();
+                    }}
+                    className="flex w-full items-center px-8 py-2 text-left text-td-sm text-td-text hover:bg-td-hover"
+                  >
+                    {label}
+                  </button>
+                ))}
+                <div className="px-3 pb-2 pt-1">
+                  <label
+                    htmlFor={`task-date-${task.$id}`}
+                    className="mb-1 block text-[10px] uppercase tracking-wider text-td-faint"
+                  >
+                    Pick a date
+                  </label>
+                  <input
+                    id={`task-date-${task.$id}`}
+                    type="date"
+                    defaultValue={task.dueDate ? task.dueDate.split('T')[0] : ''}
+                    onChange={async (event) => {
+                      if (!event.target.value) return;
+                      if (onSetDate) await onSetDate(task.$id, event.target.value);
+                      closeMenu();
+                    }}
+                    className="w-full rounded-md border border-td-border bg-white px-2 py-1.5 text-td-xs text-td-text focus:outline-none"
+                  />
+                </div>
+              </div>
+            )}
+
+            <div className="my-1 border-t border-td-border" />
+
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => { onDelete(task.$id); closeMenu(); }}
+              className="flex w-full items-center gap-2 px-3 py-2 text-left text-td-sm text-red-600 hover:bg-red-50"
+            >
+              <FontAwesomeIcon icon={faTrash} className="h-3 w-3" />
               Delete
             </button>
-          </div>
+          </div>,
+          document.body
         )}
       </div>
     </div>
   );
 }
 
-// Timeline Column Component — minimal, grid-like
-function TimelineColumn({ title, subtitle, tasks, onAddTask, type, targetDate, isToday = false, isOverdue = false, processingTasks, hideMobileHeader = false, onTaskDrop, showWorkSection = false, ...taskActions }) {
+// Timeline Column Component — card-based column
+function TimelineColumn({
+  title,
+  subtitle,
+  tasks,
+  onAddTask,
+  type,
+  targetDate,
+  isToday = false,
+  isOverdue = false,
+  processingTasks,
+  hideMobileHeader = false,
+  onTaskDrop,
+  showWorkSection = false,
+  hideCompleted = false,
+  onToggleHideCompleted,
+  onToggleWorkSection,
+  moveTargets = [],
+  ...taskActions
+}) {
   const [isDragOver, setIsDragOver] = useState(false);
+  const [isColumnMenuOpen, setIsColumnMenuOpen] = useState(false);
+  const addInputRef = useRef(null);
+  const columnMenuRef = useRef(null);
   const fsTasks = showWorkSection ? tasks.filter(t => t.tags?.includes('fs')) : [];
   const regularTasks = showWorkSection ? tasks.filter(t => !t.tags?.includes('fs')) : tasks;
+
+  useEffect(() => {
+    if (!isColumnMenuOpen) return;
+
+    const handleClickOutside = (event) => {
+      if (!columnMenuRef.current?.contains(event.target)) {
+        setIsColumnMenuOpen(false);
+      }
+    };
+    const handleEscape = (event) => {
+      if (event.key === 'Escape') setIsColumnMenuOpen(false);
+    };
+
+    document.addEventListener('mousedown', handleClickOutside);
+    document.addEventListener('touchstart', handleClickOutside);
+    document.addEventListener('keydown', handleEscape);
+
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('touchstart', handleClickOutside);
+      document.removeEventListener('keydown', handleEscape);
+    };
+  }, [isColumnMenuOpen]);
 
   const handleAddTask = async (taskData) => {
     if (type === 'unscheduled') {
@@ -757,10 +1052,24 @@ function TimelineColumn({ title, subtitle, tasks, onAddTask, type, targetDate, i
     }
   };
 
+  const columnIcon = isOverdue
+    ? faExclamationCircle
+    : type === 'today'
+      ? faCalendarDay
+      : type === 'tomorrow'
+        ? faCalendarPlus
+        : type === 'dayAfterTomorrow'
+          ? faCalendarAlt
+          : type === 'unscheduled'
+            ? faInbox
+            : type === 'remainingWeek' || type === 'future'
+              ? faCalendarWeek
+              : faTag;
+
   return (
     <div
-      className={`flex flex-col flex-1 min-h-0 min-w-[220px] w-full h-full bg-td-bg border-r border-td-border last:border-r-0 transition-colors ${
-        isDragOver ? 'bg-td-hover' : ''
+      className={`flex h-full min-h-0 w-full flex-col rounded-xl border border-td-border bg-td-bg transition-colors lg:w-[300px] lg:shrink-0 ${
+        isDragOver ? 'border-td-border-strong bg-td-hover' : ''
       }`}
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
@@ -768,61 +1077,144 @@ function TimelineColumn({ title, subtitle, tasks, onAddTask, type, targetDate, i
     >
       {/* Column Header */}
       {!hideMobileHeader && (
-        <div className="flex-shrink-0 px-3 py-2 border-b border-td-border">
-          <div className="text-td-header uppercase font-medium text-td-muted tracking-wider">
-            {title}
-          </div>
-          {subtitle && (
-            <div className="text-td-xs text-td-faint">
-              {subtitle}
+        <div className="flex shrink-0 items-start justify-between gap-2 border-b border-td-border px-3 py-3">
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5">
+              <FontAwesomeIcon
+                icon={columnIcon}
+                className={`h-3 w-3 ${isOverdue ? 'text-red-500' : 'text-td-muted'}`}
+                aria-hidden
+              />
+              <h3 className="truncate text-[11px] font-semibold uppercase tracking-wider text-td-text">
+                {title}
+              </h3>
+              <span className="rounded-full bg-td-hover px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-td-muted">
+                {tasks.length}
+              </span>
             </div>
-          )}
-          <div className="text-td-xs text-td-faint">
-            {tasks.length}
+            {subtitle && <p className="mt-0.5 truncate text-[10px] text-td-faint">{subtitle}</p>}
+          </div>
+
+          <div className="flex shrink-0 items-center gap-0.5">
+            <button
+              type="button"
+              onClick={() => addInputRef.current?.focus()}
+              aria-label={`Add task to ${title}`}
+              className="flex h-7 w-7 items-center justify-center rounded-md text-td-muted hover:bg-td-hover hover:text-td-text"
+            >
+              <FontAwesomeIcon icon={faPlus} className="h-3 w-3" />
+            </button>
+            <div className="relative" ref={columnMenuRef}>
+              <button
+                type="button"
+                onClick={() => setIsColumnMenuOpen(!isColumnMenuOpen)}
+                aria-label={`${title} column options`}
+                aria-haspopup="menu"
+                aria-expanded={isColumnMenuOpen}
+                className="flex h-7 w-7 items-center justify-center rounded-md text-td-faint hover:bg-td-hover hover:text-td-text"
+              >
+                <FontAwesomeIcon icon={faEllipsisV} className="h-3 w-3" />
+              </button>
+              {isColumnMenuOpen && (
+                <div
+                  role="menu"
+                  aria-label={`${title} column options`}
+                  className="task-popover absolute right-0 top-full z-30 mt-1 w-48 rounded-lg border border-td-border bg-white py-1"
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setIsColumnMenuOpen(false);
+                      addInputRef.current?.focus();
+                    }}
+                    className="flex w-full items-center gap-2 px-3 py-2 text-left text-td-sm text-td-text hover:bg-td-hover"
+                  >
+                    <FontAwesomeIcon icon={faPlus} className="h-3 w-3 text-td-muted" />
+                    Add task
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setIsColumnMenuOpen(false);
+                      onToggleHideCompleted?.();
+                    }}
+                    className="flex w-full items-center gap-2 px-3 py-2 text-left text-td-sm text-td-text hover:bg-td-hover"
+                  >
+                    <FontAwesomeIcon icon={hideCompleted ? faEye : faEyeSlash} className="h-3 w-3 text-td-muted" />
+                    {hideCompleted ? 'Show completed' : 'Hide completed'}
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setIsColumnMenuOpen(false);
+                      onToggleWorkSection?.();
+                    }}
+                    className="flex w-full items-center gap-2 px-3 py-2 text-left text-td-sm text-td-text hover:bg-td-hover"
+                  >
+                    <FontAwesomeIcon icon={faBriefcase} className="h-3 w-3 text-td-muted" />
+                    {showWorkSection ? 'Unpin work tasks' : 'Pin work tasks'}
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
         </div>
       )}
 
       {/* Content — flex-1 + min-h-0: single column scroll inside viewport (mobile + desktop) */}
-      <div className={`flex-1 min-h-0 overflow-y-auto overscroll-y-contain ${hideMobileHeader ? 'pt-2' : ''}`}>
+      <div className={`flex-1 min-h-0 overflow-y-auto overscroll-y-contain ${hideMobileHeader ? 'pt-1' : ''}`}>
         {/* Inline Add */}
         <QuickAddTask
           onAdd={handleAddTask}
-          placeholder="Add…"
+          placeholder="Add a task…"
+          inputRef={addInputRef}
         />
 
-        {/* Pinned Work Section */}
-        {showWorkSection && fsTasks.length > 0 && (
-          <div className="border-b-2 border-blue-400/30 pb-1 mb-1">
-            <div className="px-3 pt-1 pb-0.5">
-              <span className="text-[10px] uppercase font-medium text-blue-400 tracking-wider">Work</span>
+        <div className="space-y-2.5 px-3 pb-3 pt-2.5">
+          {/* Pinned Work Section */}
+          {showWorkSection && fsTasks.length > 0 && (
+            <div className="rounded-lg border border-blue-200 bg-blue-50/40 p-2">
+              <div className="px-1 pb-1.5 text-[10px] font-semibold uppercase tracking-wider text-blue-500">
+                Work
+              </div>
+              <div className="space-y-2.5">
+                {fsTasks.map((task) => (
+                  <TaskItem
+                    key={task.$id}
+                    task={task}
+                    isProcessing={processingTasks?.has(task.$id)}
+                    onMove={onTaskDrop}
+                    moveTargets={moveTargets}
+                    {...taskActions}
+                  />
+                ))}
+              </div>
             </div>
-            {fsTasks.map((task) => (
+          )}
+
+          {/* Task List */}
+          <div className="space-y-2.5">
+            {regularTasks.map((task) => (
               <TaskItem
                 key={task.$id}
                 task={task}
                 isProcessing={processingTasks?.has(task.$id)}
+                onMove={onTaskDrop}
+                moveTargets={moveTargets}
                 {...taskActions}
               />
             ))}
           </div>
-        )}
 
-        {/* Task List */}
-        {regularTasks.map((task) => (
-          <TaskItem
-            key={task.$id}
-            task={task}
-            isProcessing={processingTasks?.has(task.$id)}
-            {...taskActions}
-          />
-        ))}
-
-        {tasks.length === 0 && (
-          <div className="py-8 px-3 text-td-faint text-td-xs text-center">
-            No tasks
-          </div>
-        )}
+          {tasks.length === 0 && (
+            <div className="rounded-lg border border-dashed border-td-border px-3 py-8 text-center text-td-xs text-td-faint">
+              No tasks
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );
@@ -1311,6 +1703,21 @@ export function Ideas() {
     return [];
   }, [viewMode, organizedTasks, dateInfo, formatColumnHeader, priorityTags]);
 
+  // Columns offered by the card menu's "Move to" submenu. Only columns with a
+  // concrete target date (or Unscheduled) are actionable; tag columns and
+  // reminder-only columns are excluded.
+  const moveTargets = useMemo(() => (
+    viewMode === 'timeline'
+      ? currentColumns
+          .filter((column) => column.key === 'unscheduled' || column.targetDate instanceof Date)
+          .map((column) => ({
+            key: column.key,
+            title: column.title,
+            targetDate: column.targetDate,
+          }))
+      : []
+  ), [viewMode, currentColumns]);
+
   // Mobile navigation functions
   const navigateColumn = (direction) => {
     const newIndex = currentColumnIndex + direction;
@@ -1673,6 +2080,20 @@ export function Ideas() {
       toast.success(`Due date updated to ${messageMap[dateType] || dateType}`);
     } else {
       toast.error("Failed to update due date");
+    }
+  };
+
+  const handleSetTaskDate = async (taskId, dateStr) => {
+    if (!dateStr) return;
+
+    const success = await ideas.update(taskId, {
+      dueDate: dateStr
+    }, { source: 'quick-date', dateType: 'custom' });
+
+    if (success) {
+      toast.success('Due date updated');
+    } else {
+      toast.error('Failed to update due date');
     }
   };
 
@@ -2845,19 +3266,19 @@ Rules:
       </div>
 
       {/* Main Content — flex-1 + min-h-0 so one scroll region on mobile */}
-      <div className="flex min-h-0 w-full flex-1 flex-col overflow-hidden">
+      <div className="flex min-h-0 w-full flex-1 flex-col overflow-hidden bg-td-hover">
         {viewMode === 'timeline' || viewMode === 'tags' ? (
           <>
             {/* Mobile Navigation — single column */}
             <div
-              className="flex flex-col flex-1 min-h-0 overflow-hidden lg:hidden"
+              className="flex flex-col flex-1 min-h-0 gap-2 overflow-hidden px-3 pb-3 pt-3 lg:hidden"
               onTouchStart={handleTouchStart}
               onTouchEnd={handleTouchEnd}
             >
               {currentColumns.length > 0 && (
-                <div className="flex flex-col flex-1 min-h-0 overflow-hidden">
+                <div className="flex flex-col flex-1 min-h-0 gap-2 overflow-hidden">
                   {/* Mobile nav header */}
-                  <div className="flex-shrink-0 flex items-center justify-between border-b border-td-border px-3 py-2">
+                  <div className="flex-shrink-0 flex items-center justify-between rounded-xl border border-td-border bg-white px-3 py-2">
                     <button
                       onClick={() => navigateColumn(-1)}
                       disabled={currentColumnIndex === 0}
@@ -2912,8 +3333,13 @@ Rules:
                           onEdit={handleEditTask}
                           onDelete={handleDeleteTask}
                           onQuickDateUpdate={handleQuickDateUpdate}
+                          onSetDate={handleSetTaskDate}
                           onToggleSubtask={handleToggleSubtask}
                           showWorkSection={showWorkSection}
+                          hideCompleted={hideCompleted}
+                          onToggleHideCompleted={() => setHideCompleted(!hideCompleted)}
+                          onToggleWorkSection={() => setShowWorkSection(!showWorkSection)}
+                          moveTargets={moveTargets}
                         />
                       );
                     })()}
@@ -2922,8 +3348,8 @@ Rules:
               )}
             </div>
 
-            {/* Desktop — CSS grid of columns */}
-            <div className="hidden min-h-0 flex-1 overflow-x-auto lg:flex">
+            {/* Desktop — card columns with horizontal scroll */}
+            <div className="hidden min-h-0 flex-1 gap-4 overflow-x-auto bg-td-hover p-4 lg:flex">
               {currentColumns.map((column) => {
                 const getAddTaskHandler = () => {
                   if (column.isTag && column.tagName) {
@@ -2948,8 +3374,13 @@ Rules:
                     onEdit={handleEditTask}
                     onDelete={handleDeleteTask}
                     onQuickDateUpdate={handleQuickDateUpdate}
+                    onSetDate={handleSetTaskDate}
                     onToggleSubtask={handleToggleSubtask}
                     showWorkSection={showWorkSection}
+                    hideCompleted={hideCompleted}
+                    onToggleHideCompleted={() => setHideCompleted(!hideCompleted)}
+                    onToggleWorkSection={() => setShowWorkSection(!showWorkSection)}
+                    moveTargets={moveTargets}
                   />
                 );
               })}
@@ -2958,10 +3389,10 @@ Rules:
         ) : (
           /* List View */
           <div className="mx-auto max-w-2xl flex-1 min-h-0 overflow-y-auto overscroll-y-contain px-3 py-4">
-            <div className="border-b border-td-border pb-2 mb-2">
-              <QuickAddTask onAdd={(taskData) => handleAddTask(taskData)} placeholder="Add…" />
+            <div className="-mx-3 mb-1">
+              <QuickAddTask onAdd={(taskData) => handleAddTask(taskData)} placeholder="Add a task…" />
             </div>
-            <div>
+            <div className="space-y-2.5">
               {filteredTasks.length > 0 ? (
                 <>
                   {/* Pinned Work section in list view */}
@@ -2982,57 +3413,67 @@ Rules:
                       return 0;
                     });
                     return (
-                      <div className="border-b-2 border-blue-400/30 pb-1 mb-1">
-                        <div className="px-3 pt-1 pb-0.5">
-                          <span className="text-[10px] uppercase font-medium text-blue-400 tracking-wider">Work</span>
+                      <div className="rounded-lg border border-blue-200 bg-blue-50/40 p-2">
+                        <div className="px-1 pb-1.5 text-[10px] font-semibold uppercase tracking-wider text-blue-500">
+                          Work
                         </div>
-                        {sorted.map((task) => (
-                          <TaskItem
-                            key={task.$id}
-                            task={task}
-                            isProcessing={processingTasks.has(task.$id)}
-                            onToggleComplete={handleToggleComplete}
-                            onEdit={handleEditTask}
-                            onDelete={handleDeleteTask}
-                            onQuickDateUpdate={handleQuickDateUpdate}
-                            onToggleSubtask={handleToggleSubtask}
-                          />
-                        ))}
+                        <div className="space-y-2.5">
+                          {sorted.map((task) => (
+                            <TaskItem
+                              key={task.$id}
+                              task={task}
+                              isProcessing={processingTasks.has(task.$id)}
+                              onToggleComplete={handleToggleComplete}
+                              onEdit={handleEditTask}
+                              onDelete={handleDeleteTask}
+                              onQuickDateUpdate={handleQuickDateUpdate}
+                              onSetDate={handleSetTaskDate}
+                              onMove={handleTaskDrop}
+                              moveTargets={moveTargets}
+                              onToggleSubtask={handleToggleSubtask}
+                            />
+                          ))}
+                        </div>
                       </div>
                     );
                   })()}
                   {/* Regular task list */}
-                  {(showWorkSection
-                    ? filteredTasks.filter(t => !t.tags?.includes('fs') || t.completed)
-                    : filteredTasks
-                  )
-                    .sort((a, b) => {
-                      if (a.completed !== b.completed) return a.completed ? 1 : -1;
-                      if (a.dueDate && b.dueDate) {
-                        try {
-                          let aDate, bDate;
-                          aDate = parseDueDateToLocal(a.dueDate);
-                          bDate = parseDueDateToLocal(b.dueDate);
-                          if (!aDate || !bDate) return 0;
-                          return aDate - bDate;
-                        } catch { return 0; }
-                      }
-                      if (a.dueDate && !b.dueDate) return -1;
-                      if (!a.dueDate && b.dueDate) return 1;
-                      return new Date(b.entryDate || 0) - new Date(a.entryDate || 0);
-                    })
-                    .map((task) => (
-                      <TaskItem
-                        key={task.$id}
-                        task={task}
-                        isProcessing={processingTasks.has(task.$id)}
-                        onToggleComplete={handleToggleComplete}
-                        onEdit={handleEditTask}
-                        onDelete={handleDeleteTask}
-                        onQuickDateUpdate={handleQuickDateUpdate}
-                        onToggleSubtask={handleToggleSubtask}
-                      />
-                    ))}
+                  <div className="space-y-2.5">
+                    {(showWorkSection
+                      ? filteredTasks.filter(t => !t.tags?.includes('fs') || t.completed)
+                      : filteredTasks
+                    )
+                      .sort((a, b) => {
+                        if (a.completed !== b.completed) return a.completed ? 1 : -1;
+                        if (a.dueDate && b.dueDate) {
+                          try {
+                            let aDate, bDate;
+                            aDate = parseDueDateToLocal(a.dueDate);
+                            bDate = parseDueDateToLocal(b.dueDate);
+                            if (!aDate || !bDate) return 0;
+                            return aDate - bDate;
+                          } catch { return 0; }
+                        }
+                        if (a.dueDate && !b.dueDate) return -1;
+                        if (!a.dueDate && b.dueDate) return 1;
+                        return new Date(b.entryDate || 0) - new Date(a.entryDate || 0);
+                      })
+                      .map((task) => (
+                        <TaskItem
+                          key={task.$id}
+                          task={task}
+                          isProcessing={processingTasks.has(task.$id)}
+                          onToggleComplete={handleToggleComplete}
+                          onEdit={handleEditTask}
+                          onDelete={handleDeleteTask}
+                          onQuickDateUpdate={handleQuickDateUpdate}
+                          onSetDate={handleSetTaskDate}
+                          onMove={handleTaskDrop}
+                          moveTargets={moveTargets}
+                          onToggleSubtask={handleToggleSubtask}
+                        />
+                      ))}
+                  </div>
                 </>
               ) : (
                 <div className="py-12 text-center text-td-faint text-td-sm">

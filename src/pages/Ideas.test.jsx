@@ -110,13 +110,13 @@ describe('QuickAddTask subtask handling', () => {
     mockIdeasData = [];
     render(<Ideas />);
 
-    // Wait for loading to finish — the page should display at least one "Add…" placeholder
+    // Wait for loading to finish — the page should display at least one add-task placeholder
     await waitFor(() => {
       expect(screen.queryByText('Loading…')).not.toBeInTheDocument();
     });
 
     // Find one of the inline QuickAddTask inputs (there are multiple columns, pick the first)
-    const addInputs = screen.getAllByPlaceholderText('Add…');
+    const addInputs = screen.getAllByPlaceholderText('Add a task…');
     const addInput = addInputs[0];
 
     // Type a title to reveal the "+ details" button
@@ -165,7 +165,7 @@ describe('QuickAddTask subtask handling', () => {
 // ── 2. TaskItem: displays subtask progress indicator based on subtasks JSON ───
 
 describe('TaskItem subtask progress indicator', () => {
-  it('shows [done/total items] when subtasks JSON is present', async () => {
+  it('shows done/total subtasks when subtasks JSON is present', async () => {
     const subtasksJson = JSON.stringify([
       { text: 'Step A', done: true },
       { text: 'Step B', done: false },
@@ -181,11 +181,11 @@ describe('TaskItem subtask progress indicator', () => {
       expect(screen.queryByText('Loading…')).not.toBeInTheDocument();
     });
 
-    // The progress indicator should show [2/3 items]
-    expect(screen.getByText('[2/3 items]')).toBeInTheDocument();
+    // The progress indicator should show 2/3 subtasks
+    expect(screen.getByText('2/3 subtasks')).toBeInTheDocument();
   });
 
-  it('shows [0/N items] when no subtasks are done', async () => {
+  it('shows 0/N subtasks when no subtasks are done', async () => {
     const subtasksJson = JSON.stringify([
       { text: 'A', done: false },
       { text: 'B', done: false },
@@ -200,7 +200,7 @@ describe('TaskItem subtask progress indicator', () => {
       expect(screen.queryByText('Loading…')).not.toBeInTheDocument();
     });
 
-    expect(screen.getByText('[0/2 items]')).toBeInTheDocument();
+    expect(screen.getByText('0/2 subtasks')).toBeInTheDocument();
   });
 
   it('does not show progress indicator when subtasks is null', async () => {
