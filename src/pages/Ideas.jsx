@@ -493,7 +493,9 @@ function TaskItem({ task, onToggleComplete, onEdit, onDelete, onQuickDateUpdate,
     }
   }, [task.subtasks]);
 
-  const hasExpandableContent = Boolean(task.description?.trim()) || parsedSubtasks.length > 0;
+  const hasExpandableContent = Boolean(task.description?.trim()) ||
+    parsedSubtasks.length > 0 ||
+    (task.tags && task.tags.length > 1);
 
   useEffect(() => {
     if (!isMenuOpen) return;
@@ -649,22 +651,24 @@ function TaskItem({ task, onToggleComplete, onEdit, onDelete, onQuickDateUpdate,
       onContextMenu={openMenu}
       data-severity={severity}
       style={{ backgroundColor: rowBackground }}
-      className={`task-card group flex items-start gap-2.5 rounded-[10px] border border-td-border p-3 transition-[box-shadow,opacity] duration-150 ${
-        task.completed ? 'opacity-60' : ''
-      } ${!task.completed ? 'cursor-move' : 'cursor-default'}`}
+      className={`task-card group flex items-start gap-2.5 rounded-[10px] border border-td-border p-3 transition-shadow duration-150 ${
+        !task.completed ? 'cursor-move' : 'cursor-default'
+      }`}
     >
-      {/* Checkbox — circular, 18px */}
+      {/* Checkbox — 18px visual, wider hit area, 3:1+ non-text contrast */}
       <button
         type="button"
         onClick={() => onToggleComplete(task.$id)}
         disabled={isProcessing}
+        role="checkbox"
+        aria-checked={task.completed}
         aria-label={task.completed ? `Mark "${task.title}" incomplete` : `Mark "${task.title}" complete`}
-        className={`mt-0.5 flex h-[18px] w-[18px] flex-shrink-0 items-center justify-center rounded-full border-[1.5px] transition-all duration-150 ${
+        className={`relative mt-0.5 flex h-[18px] w-[18px] flex-shrink-0 items-center justify-center rounded-full border-[1.5px] transition-colors duration-150 after:absolute after:-inset-2 after:content-[''] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-td-text ${
           isProcessing
-            ? 'cursor-not-allowed border-td-border opacity-50'
+            ? 'cursor-not-allowed border-td-muted bg-white opacity-60'
             : task.completed
-              ? 'border-td-muted bg-td-muted'
-              : 'border-td-border-strong hover:border-td-text'
+              ? 'border-td-text bg-td-text'
+              : 'border-td-text bg-white'
         }`}
       >
         {task.completed && (
@@ -684,17 +688,17 @@ function TaskItem({ task, onToggleComplete, onEdit, onDelete, onQuickDateUpdate,
       >
         <p
           className={`text-[14px] font-medium leading-snug md:text-[15px] ${
-            task.completed ? 'line-through text-td-faint' : 'text-td-text'
+            task.completed ? 'line-through text-td-muted' : 'text-td-text'
           } ${isExpanded ? 'break-words' : 'line-clamp-3 break-words'}`}
         >
           {task.title}
         </p>
 
         {(task.dueDate || (task.tags && task.tags.length > 0)) && (
-          <div className="mt-2 flex flex-wrap items-center gap-1.5">
+          <div className={`mt-2 flex items-center gap-1.5 ${isExpanded ? 'flex-wrap' : 'flex-nowrap overflow-hidden'}`}>
             {task.dueDate && (
               <span
-                className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium ${
+                className={`inline-flex shrink-0 items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium ${
                   isOverdue
                     ? 'border-red-200 bg-red-50 text-red-600'
                     : 'border-td-border bg-white/70 text-td-muted'
@@ -710,7 +714,25 @@ function TaskItem({ task, onToggleComplete, onEdit, onDelete, onQuickDateUpdate,
               </span>
             )}
 
-            {task.tags && task.tags.slice(0, 3).map((tag) => {
+            {!isExpanded && task.tags && task.tags.length > 0 && (() => {
+              const firstTag = task.tags[0];
+              const tagColor = normalizePaletteColor(tagColors[firstTag]);
+              return (
+                <span className="inline-flex min-w-0 max-w-full items-center gap-1 rounded-md border border-td-border bg-white/70 px-2 py-1 text-[11px] font-medium text-td-muted">
+                  <span
+                    className="h-1.5 w-1.5 shrink-0 rounded-full"
+                    style={{ backgroundColor: tagColor || '#9ca3af' }}
+                    aria-hidden
+                  />
+                  <span className="truncate">{firstTag}</span>
+                  {task.tags.length > 1 && (
+                    <span className="shrink-0 text-td-muted">+{task.tags.length - 1}</span>
+                  )}
+                </span>
+              );
+            })()}
+
+            {isExpanded && task.tags && task.tags.map((tag) => {
               const tagColor = normalizePaletteColor(tagColors[tag]);
               return (
                 <span
@@ -726,12 +748,6 @@ function TaskItem({ task, onToggleComplete, onEdit, onDelete, onQuickDateUpdate,
                 </span>
               );
             })}
-
-            {task.tags && task.tags.length > 3 && (
-              <span className="inline-flex items-center rounded-md border border-td-border bg-white/70 px-2 py-1 text-[11px] font-medium text-td-faint">
-                +{task.tags.length - 3}
-              </span>
-            )}
           </div>
         )}
 
