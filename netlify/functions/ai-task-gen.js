@@ -16,6 +16,73 @@ const DEEPSEEK_API = "https://api.deepseek.com/v1/chat/completions";
 // V4 model with thinking disabled to match the old non-thinking behavior.
 const DEEPSEEK_MODEL = "deepseek-v4-flash";
 
+// ─── Task metadata helpers ──────────────────────────────────
+
+const SEVERITY_MIN = 1;
+const SEVERITY_MAX = 4;
+const DEFAULT_SEVERITY = SEVERITY_MIN;
+
+function normalizeSeverity(value, fallback = DEFAULT_SEVERITY) {
+  const number = Number(value);
+  if (!Number.isFinite(number)) return fallback;
+  const integer = Math.round(number);
+  if (integer < SEVERITY_MIN || integer > SEVERITY_MAX) return fallback;
+  return integer;
+}
+
+function normalizeTag(tag) {
+  return String(tag || "")
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, "-");
+}
+
+function mergeTags(...lists) {
+  const seen = new Set();
+  const merged = [];
+
+  lists.flat().forEach((raw) => {
+    const tag = normalizeTag(raw);
+    if (!tag || seen.has(tag)) return;
+    seen.add(tag);
+    merged.push(tag);
+  });
+
+  return merged;
+}
+
+/**
+ * Pull trailing hashtags out of a title.
+ * "#4 #work", "#4#work", "#work #4" → severity 4 + tag work.
+ */
+function extractTrailingTags(title) {
+  const original = String(title || "").trim();
+  if (!original) return { title: "", tags: [], severity: null };
+
+  const clusterMatch = original.match(/(?:^|\s)((?:#[\w][\w-]*\s*)+)$/);
+  if (!clusterMatch) return { title: original, tags: [], severity: null };
+
+  const cluster = clusterMatch[1];
+  const cleanTitle = original.slice(0, original.length - cluster.length).trim();
+  if (!cleanTitle) return { title: original, tags: [], severity: null };
+
+  const tags = [];
+  let severity = null;
+  const tokenPattern = /#([\w][\w-]*)/g;
+  let match;
+
+  while ((match = tokenPattern.exec(cluster)) !== null) {
+    const token = match[1];
+    if (/^[1-4]$/.test(token)) {
+      severity = Number(token);
+    } else {
+      tags.push(token);
+    }
+  }
+
+  return { title: cleanTitle, tags: mergeTags(tags), severity };
+}
+
 /**
  * Build the system prompt that constrains DeepSeek to structured JSON output.
  * Includes today's date so relative dates are interpreted correctly.
@@ -32,7 +99,8 @@ Each task object must follow this schema:
   "title": "string (required, max 200 chars, use imperative form like 'Buy groceries' not 'Need to buy groceries')",
   "description": "string (optional, default empty string, include extra context or notes from the text)",
   "dueDate": "YYYY-MM-DD string or null (optional, infer from natural language, null if no date mentioned)",
-  "tags": ["string"] (optional, default empty array, 1-4 lowercase tags inferred from content)
+  "tags": ["string"] (optional, default empty array, 1-4 lowercase tags inferred from content),
+  "severity": 1|2|3|4 (optional, default 1 — 4 is highest priority)
 }
 
 Tag inference guidelines:
@@ -44,6 +112,13 @@ Tag inference guidelines:
 - kids/school/homework → ["kids"] or ["school"]
 - car/repair/oil change → ["maintenance"]
 - Use common sense and keep tags concise (1-4 per task).
+
+Trailing hashtag syntax:
+- If a task phrase ends with one or more hashtags, such as "#work", "#4", "#4 #work", "#4#work", or "#work #4", remove those hashtags from the title.
+- A hashtag made only of 1, 2, 3, or 4 sets "severity" (#4 → severity 4).
+- Any other hashtag is a tag: lowercase it, drop the "#", and merge it into "tags".
+- For example, "Pay rent #finance #4" → title "Pay rent", tags ["finance"], severity 4.
+- Only use severity 2-4 when an explicit #2, #3, or #4 is present; otherwise default to 1.
 
 Rules:
 - Extract EVERY actionable item. Break compound sentences into separate tasks.
@@ -81,6 +156,7 @@ Store detection:
 
 Rules:
 - Extract EVERY item. Never merge two products into one title.
+- If an item ends with a hashtag like #walmart, treat it as a tag and remove it from the title.
 - Never invent items not present in the text.
 - dueDate is always null for shopping items.
 - If no items are found, return [].`;
@@ -124,11 +200,17 @@ function validateTask(raw, index) {
     return { valid: false, error: `Task ${index}: title missing or too long` };
   }
 
+  // Hashtags at the end of the title become tags/severity.
+  const parsedTitle = extractTrailingTags(title);
+
   const task = {
-    title: title.slice(0, 200),
+    title: (parsedTitle.title || title).slice(0, 200),
     description: (raw.description || "").toString().trim().slice(0, 2000),
     dueDate: null,
     tags: [],
+    severity: parsedTitle.severity != null
+      ? parsedTitle.severity
+      : normalizeSeverity(raw.severity),
   };
 
   // Validate dueDate
@@ -151,6 +233,9 @@ function validateTask(raw, index) {
       .map((t) => t.trim().toLowerCase().replace(/\s+/g, "-").slice(0, 30))
       .slice(0, 6); // max 6 tags
   }
+
+  // Merge tags parsed out of the title, then enforce the limit.
+  task.tags = mergeTags(task.tags, parsedTitle.tags).slice(0, 6);
 
   return { valid: true, task };
 }

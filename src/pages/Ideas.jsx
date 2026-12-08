@@ -2,7 +2,18 @@ import { useEffect, useState, useRef, useMemo, useCallback } from "react";
 import { useUser } from "../lib/context/user";
 import { useIdeas } from "../lib/context/ideas";
 import { AITaskGenerator } from "../components/tasks/AITaskGenerator";
+import { SeverityControl } from "../components/tasks/SeverityControl";
 import { generateTasks } from '../lib/api/aiTaskGen';
+import { useSettings } from "../lib/context/settings";
+import { PREDEFINED_TAGS } from "../lib/constants/tags";
+import {
+  DEFAULT_SEVERITY,
+  extractTagTokens,
+  extractTrailingTags,
+  mergeTags,
+  normalizeSeverity,
+} from "../lib/utils/taskSyntax";
+import { getTaskBackgroundColor } from "../lib/utils/tagColors";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import {
   faCheck,
@@ -53,13 +64,6 @@ const toastConfig = {
     },
   },
 };
-
-const PREDEFINED_TAGS = [
-  "walmart", "costco", "dollarama", "shopping", "foodco", "groceries", "pharmacy", "errands",
-  "home", "kids", "school", "work", "health", "fitness", "finance", "personal", "urgent",
-  "low-priority", "project", "meeting", "call", "email", "research", "creative", "learning",
-  "maintenance", "travel", "social", "hobby", "gift", "appointment", "deadline", "important"
-];
 
 // Format a Date as YYYY-MM-DD in *local* time (not UTC)
 const toLocalDateString = (date) => {
@@ -151,6 +155,7 @@ function QuickAddTask({ onAdd, placeholder = "Add…" }) {
   const [customTagInput, setCustomTagInput] = useState("");
   const [subtasks, setSubtasks] = useState([]);
   const [newSubtaskInput, setNewSubtaskInput] = useState("");
+  const [severity, setSeverity] = useState(DEFAULT_SEVERITY);
   const inputRef = useRef(null);
   const expandedFooterRef = useRef(null);
 
@@ -169,18 +174,26 @@ function QuickAddTask({ onAdd, placeholder = "Add…" }) {
     e.preventDefault();
     if (!title.trim()) return;
 
+    // Trailing hashtags carry tags/severity: "... #work #4".
+    const parsedTitle = extractTrailingTags(title);
+    const finalTitle = parsedTitle.title || title.trim();
+    const finalTags = mergeTags(tags, parsedTitle.tags);
+    const finalSeverity =
+      parsedTitle.severity != null ? parsedTitle.severity : severity;
+
     let finalDueDate = dueDate || null;
     if (!finalDueDate && recurrence) {
       finalDueDate = toLocalDateString(new Date());
     }
 
     const taskData = {
-      title: title.trim(),
+      title: finalTitle,
       description: description.trim(),
-      tags,
+      tags: finalTags,
       dueDate: finalDueDate,
       recurrence: recurrence || null,
       subtasks: subtasks.length > 0 ? JSON.stringify(subtasks) : null,
+      severity: finalSeverity,
     };
 
     const success = await onAdd(taskData);
@@ -193,6 +206,7 @@ function QuickAddTask({ onAdd, placeholder = "Add…" }) {
       setCustomTagInput("");
       setSubtasks([]);
       setNewSubtaskInput("");
+      setSeverity(DEFAULT_SEVERITY);
       // Keep focus in input for fast successive entry
       if (!isExpanded) {
         inputRef.current?.focus();
@@ -214,6 +228,7 @@ function QuickAddTask({ onAdd, placeholder = "Add…" }) {
       setCustomTagInput("");
       setSubtasks([]);
       setNewSubtaskInput("");
+      setSeverity(DEFAULT_SEVERITY);
     }
   };
 
@@ -339,6 +354,17 @@ function QuickAddTask({ onAdd, placeholder = "Add…" }) {
                 </div>
               )}
 
+              <SeverityControl
+                value={severity}
+                onChange={setSeverity}
+                hint
+              />
+
+              <div className="text-td-xs text-td-faint">
+                Tip: end the title with <span className="text-td-muted">#work</span> for a tag
+                or <span className="text-td-muted">#4</span> for severity.
+              </div>
+
               {/* Subtasks / Checklist */}
               <div>
                 <label className="text-td-xs text-td-muted">Checklist</label>
@@ -433,6 +459,7 @@ function TaskItem({ task, onToggleComplete, onEdit, onDelete, onQuickDateUpdate,
   const [isHovered, setIsHovered] = useState(false);
   const [isExpanded, setIsExpanded] = useState(false);
   const menuRef = useRef(null);
+  const { tagColors, fallbackTagColor } = useSettings();
 
   const parsedSubtasks = useMemo(() => {
     if (!task.subtasks) return [];
@@ -502,8 +529,10 @@ function TaskItem({ task, onToggleComplete, onEdit, onDelete, onQuickDateUpdate,
     } catch { return ''; }
   };
 
-  const isWorkOrFsTagged =
-    Boolean(task.tags?.includes('fs') || task.tags?.includes('work'));
+  const severity = normalizeSeverity(task.severity);
+  const rowBackground = getTaskBackgroundColor(task, tagColors, fallbackTagColor, {
+    hovered: isHovered && !task.completed,
+  });
 
   return (
     <div
@@ -512,11 +541,11 @@ function TaskItem({ task, onToggleComplete, onEdit, onDelete, onQuickDateUpdate,
       onDragEnd={handleDragEnd}
       onMouseEnter={() => setIsHovered(true)}
       onMouseLeave={() => setIsHovered(false)}
+      data-severity={severity}
+      style={{ backgroundColor: rowBackground }}
       className={`group flex items-start gap-2 py-1.5 px-2 transition-colors duration-150 border-b border-td-border ${
         task.completed ? 'opacity-55' : ''
-      } ${!task.completed ? 'cursor-move' : 'cursor-default'} ${
-        isWorkOrFsTagged ? 'bg-td-work-row' : ''
-      } hover:bg-td-row-hover`}
+      } ${!task.completed ? 'cursor-move' : 'cursor-default'}`}
     >
       {/* Checkbox — small ring */}
       <button
@@ -841,6 +870,7 @@ export function Ideas() {
   const [editTags, setEditTags] = useState([]);
   const [editDueDate, setEditDueDate] = useState("");
   const [editRecurrence, setEditRecurrence] = useState("");
+  const [editSeverity, setEditSeverity] = useState(DEFAULT_SEVERITY);
   const [editCustomTagInput, setEditCustomTagInput] = useState("");
   const [editSubtasks, setEditSubtasks] = useState([]);
   const [newSubtaskText, setNewSubtaskText] = useState("");
@@ -1557,6 +1587,7 @@ export function Ideas() {
     setEditTags(task.tags || []);
     setEditDueDate(task.dueDate ? task.dueDate.split('T')[0] : "");
     setEditRecurrence(task.recurrence || "");
+    setEditSeverity(normalizeSeverity(task.severity));
     setEditCustomTagInput("");
     setEditSubtasks(task.subtasks ? JSON.parse(task.subtasks) : []);
     setNewSubtaskText("");
@@ -1566,6 +1597,13 @@ export function Ideas() {
   const handleSaveEdit = async () => {
     if (!editingTask || !editTitle.trim()) return;
 
+    // Apply any trailing "#tag" / "#4" typed into the title.
+    const parsedTitle = extractTrailingTags(editTitle);
+    const finalTitle = parsedTitle.title || editTitle.trim();
+    const finalTags = mergeTags(editTags, parsedTitle.tags);
+    const finalSeverity =
+      parsedTitle.severity != null ? parsedTitle.severity : editSeverity;
+
     // Auto-assign today's date to recurring tasks if no due date is set
     let finalEditDueDate = editDueDate || null;
     if (!finalEditDueDate && editRecurrence) {
@@ -1573,11 +1611,12 @@ export function Ideas() {
     }
 
     const success = await ideas.update(editingTask.$id, {
-      title: editTitle.trim(),
+      title: finalTitle,
       description: editDescription.trim(),
-      tags: editTags,
+      tags: finalTags,
       dueDate: finalEditDueDate,
       recurrence: editRecurrence || null,
+      severity: finalSeverity,
       subtasks: editSubtasks.length > 0 ? JSON.stringify(editSubtasks) : null,
     }, { source: 'edit-modal' });
 
@@ -1851,6 +1890,7 @@ export function Ideas() {
     let dueDate = null;
     let recurrence = null;
     let description = "";
+    let severity = null;
 
     // 1. Extract description (-- at the end)
     const descMatch = remaining.match(/\s--\s(.+)$/);
@@ -1866,10 +1906,11 @@ export function Ideas() {
       remaining = remaining.replace(recurrenceMatch[0], '');
     }
 
-    // 3. Extract tags (#tag)
-    const hashtags = remaining.match(/#[\w][\w-]*/g) || [];
-    const tags = hashtags.map(tag => tag.substring(1));
-    remaining = remaining.replace(/#[\w][\w-]*/g, '');
+    // 3. Extract tags and severity (#work, #4, #4#work)
+    const tagTokens = extractTagTokens(remaining);
+    const tags = tagTokens.tags;
+    severity = tagTokens.severity;
+    remaining = tagTokens.text;
 
     // 4. Extract date tokens (first match wins)
     const today = new Date();
@@ -1950,7 +1991,7 @@ export function Ideas() {
     }
 
     const title = remaining.replace(/\s+/g, ' ').trim();
-    return { title, tags, dueDate, recurrence, description };
+    return { title, tags, dueDate, recurrence, description, severity };
   };
 
   const formatPreviewDate = (dateStr) => {
@@ -2023,6 +2064,7 @@ export function Ideas() {
           completed: false,
           dueDate: task.dueDate || null,
           recurrence: task.recurrence || null,
+          severity: normalizeSeverity(task.severity),
         }, { source: 'bulk-upload' });
         if (success) successCount++;
       }
@@ -2055,6 +2097,7 @@ export function Ideas() {
           tags: task.tags || [],
           completed: false,
           dueDate: task.dueDate || null,
+          severity: normalizeSeverity(task.severity),
         }, { source: 'ai-generator' });
         if (success) successCount++;
       } catch (err) {
@@ -2139,6 +2182,14 @@ export function Ideas() {
         }
       }
 
+      if (item.severity !== undefined && item.severity !== null) {
+        const severityNumber = Number(item.severity);
+        if (!Number.isInteger(severityNumber) || severityNumber < 1 || severityNumber > 4) {
+          errors.push(`Item ${i + 1}: "severity" must be an integer from 1 to 4`);
+          return;
+        }
+      }
+
       if (item.subtasks !== undefined && item.subtasks !== null) {
         if (!Array.isArray(item.subtasks)) {
           errors.push(`Item ${i + 1}: "subtasks" must be an array`);
@@ -2153,12 +2204,20 @@ export function Ideas() {
         }
       }
 
+      const parsedTitle = extractTrailingTags(item.title.trim());
+
       validTasks.push({
-        title: item.title.trim(),
+        title: parsedTitle.title || item.title.trim(),
         description: item.description || "",
-        tags: (item.tags || []).map(t => t.toLowerCase().replace(/\s+/g, '')),
+        tags: mergeTags(
+          (item.tags || []).map(t => t.toLowerCase().replace(/\s+/g, '')),
+          parsedTitle.tags
+        ),
         dueDate: item.dueDate || null,
         recurrence: item.recurrence || null,
+        severity: parsedTitle.severity != null
+          ? parsedTitle.severity
+          : normalizeSeverity(item.severity),
         subtasks: item.subtasks ? item.subtasks.map(st => ({ text: st.text, done: st.done === true })) : null,
       });
     });
@@ -2199,6 +2258,7 @@ export function Ideas() {
           completed: false,
           dueDate: task.dueDate || null,
           recurrence: task.recurrence || null,
+          severity: normalizeSeverity(task.severity),
           subtasks: task.subtasks ? JSON.stringify(task.subtasks) : null,
         }, { source: 'json-upload' });
         if (success) successCount++;
@@ -2236,7 +2296,21 @@ export function Ideas() {
 
       if (controller.signal.aborted) return;
 
-      const tasks = (result.tasks || []).filter(t => t.title?.trim());
+      const tasks = (result.tasks || [])
+        .filter(t => t.title?.trim())
+        .map((task) => {
+          // Defense in depth: pull any trailing #tag / #4 out of the title even
+          // if the model returned it inline instead of as metadata.
+          const parsedTitle = extractTrailingTags(task.title);
+          return {
+            ...task,
+            title: parsedTitle.title || task.title,
+            tags: mergeTags(task.tags || [], parsedTitle.tags),
+            severity: parsedTitle.severity != null
+              ? parsedTitle.severity
+              : normalizeSeverity(task.severity),
+          };
+        });
 
       if (result.warnings && result.warnings.length > 0) {
         setAiBulkWarnings(result.warnings);
@@ -2295,6 +2369,7 @@ export function Ideas() {
           tags,
           completed: false,
           dueDate: task.dueDate || null,
+          severity: normalizeSeverity(task.severity),
         }, { source: 'ai-bulk-upload' });
         if (success) successCount++;
       }
@@ -2348,6 +2423,7 @@ Each task object must follow this exact schema:
   "title": "string (REQUIRED)",
   "description": "string (optional, default "")",
   "tags": ["string"] (optional, default []),
+  "severity": 1|2|3|4 (optional, default 1 — 4 is highest priority),
   "dueDate": "YYYY-MM-DD" or null (optional),
   "recurrence": "daily"|"weekly"|"biweekly"|"monthly"|"quarterly"|"yearly"|null (optional),
   "subtasks": [{"text": "string", "done": false}] or null (optional)
@@ -2363,6 +2439,7 @@ Rules:
 - For emails/messages: extract action items, follow-ups, and deadlines
 - For links/articles: extract key takeaways as tasks if applicable
 - Add relevant tags based on the content category (e.g. "email", "meeting", "shopping")
+- If a task phrase ends with hashtags such as "#work", "#4", "#4 #work", "#4#work", or "#work #4", remove the hashtags from the title. A hashtag that is only 1, 2, 3, or 4 sets "severity"; any other hashtag becomes a tag.
 `;
     try {
       await navigator.clipboard.writeText(prompt);
@@ -3061,8 +3138,11 @@ Rules:
                       <div className="text-td-text font-medium font-sans mt-2 mb-1">Recurrence</div>
                       <div><span className="text-td-text">@daily</span> <span className="text-td-text">@weekly</span> <span className="text-td-text">@monthly</span> <span className="text-td-text">@yearly</span></div>
                       <div><span className="text-td-text">@biweekly</span> <span className="text-td-text">@quarterly</span></div>
-                      <div className="text-td-text font-medium font-sans mt-2 mb-1">Other</div>
+                      <div className="text-td-text font-medium font-sans mt-2 mb-1">Tags & severity</div>
                       <div><span className="text-td-text">#tag</span> — add tags</div>
+                      <div><span className="text-td-text">#1</span>–<span className="text-td-text">#4</span> — set severity (4 highest)</div>
+                      <div><span className="text-td-text">#4 #work</span> — severity + tag together</div>
+                      <div className="text-td-text font-medium font-sans mt-2 mb-1">Other</div>
                       <div><span className="text-td-text">-- note text</span> — add description</div>
                     </div>
                   )}
@@ -3124,6 +3204,7 @@ Rules:
                             <div className="flex items-baseline gap-1 flex-wrap">
                               <span>{index + 1}. {task.title}</span>
                               {task.tags.length > 0 && <span className="text-td-faint">{task.tags.join(', ')}</span>}
+                              {task.severity && <span className="text-td-faint">S{task.severity}</span>}
                               {isShoppingList && <span className="text-td-faint">shopping</span>}
                               {commonTag.trim() && <span className="text-td-faint">{commonTag.trim().toLowerCase().replace(/\s+/g, '')}</span>}
                               {task.dueDate && <span className="text-td-text ml-auto">→ {formatPreviewDate(task.dueDate)}</span>}
@@ -3205,6 +3286,7 @@ Rules:
                             <div className="flex items-baseline gap-1 flex-wrap">
                               <span>{index + 1}. {task.title}</span>
                               {task.tags.length > 0 && <span className="text-td-faint">{task.tags.join(', ')}</span>}
+                              {task.severity && <span className="text-td-faint">S{task.severity}</span>}
                               <span className="text-td-faint">json</span>
                               {commonTag.trim() && <span className="text-td-faint">{commonTag.trim().toLowerCase().replace(/\s+/g, '')}</span>}
                               {task.dueDate && <span className="text-td-text ml-auto">→ {formatPreviewDate(task.dueDate)}</span>}
@@ -3226,7 +3308,7 @@ Rules:
                 {bulkUploadMode === 'ai' && (
                 <div>
                   <div className="text-td-xs text-td-faint mb-2 flex items-center justify-between">
-                    <span>Paste freeform text — AI extracts tasks, dates, and tags.</span>
+                    <span>Paste freeform text — AI extracts tasks, dates, tags, and severity. End a task with #work or #4.</span>
                     <span className={`tabular-nums ${aiBulkInput.length > 3600 ? 'text-yellow-400' : 'text-td-faint'}`}>
                       {aiBulkInput.length}/4000
                     </span>
@@ -3313,6 +3395,7 @@ Rules:
                                 <div className="flex items-baseline gap-1 flex-wrap">
                                   <span>{index + 1}. {task.title}</span>
                                   {task.tags && task.tags.length > 0 && <span className="text-td-faint">{task.tags.join(', ')}</span>}
+                                  {task.severity && <span className="text-td-faint">S{task.severity}</span>}
                                   {commonTag.trim() && <span className="text-td-faint">{commonTag.trim().toLowerCase().replace(/\s+/g, '')}</span>}
                                   {task.dueDate && <span className="text-td-text ml-auto">→ {formatPreviewDate(task.dueDate)}</span>}
                                   {task.recurrence && <span className="text-td-faint">↻ {task.recurrence}</span>}
@@ -3594,6 +3677,11 @@ Rules:
                           <p className="text-td-xs text-td-muted mt-2">Recurring task starts today</p>
                         )}
                       </div>
+                      <SeverityControl
+                        value={editSeverity}
+                        onChange={setEditSeverity}
+                        hint
+                      />
                     </div>
                   </div>
                 </div>

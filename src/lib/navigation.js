@@ -6,6 +6,7 @@ import {
   faEllipsis,
   faChartLine,
   faCog,
+  faPalette,
   faUsers,
   faClipboardList,
   faPlus
@@ -47,6 +48,7 @@ export const bottomNavItems = [
     icon: faEllipsis,
     match: (pathname) =>
       pathname.startsWith('/dashboard/more') ||
+      pathname.startsWith('/dashboard/settings') ||
       pathname.startsWith('/dashboard/activities') ||
       pathname.startsWith('/dashboard/view-activities') ||
       pathname.startsWith('/dashboard/automations') ||
@@ -91,6 +93,13 @@ export const dashboardSections = [
 ]
 
 export const dashboardSecondaryLinks = [
+  {
+    id: 'settings',
+    title: 'Settings',
+    description: 'Tag colors and task appearance',
+    to: '/dashboard/settings',
+    icon: faPalette
+  },
   {
     id: 'log-activities',
     title: 'Log Activities',

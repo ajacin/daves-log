@@ -3,6 +3,7 @@ import { databases } from "../appwrite";
 import { ID, Query } from "appwrite";
 import { useUser } from "./user";
 import { logAction, determineAction, extractRelevantBefore } from "../activityLogger";
+import { normalizeSeverity } from "../utils/taskSyntax";
 
 export const DATABASE_ID = process.env.REACT_APP_DATABASE_ID; // Replace with your database ID
 export const COLLECTION_ID = process.env.REACT_APP_COLLECTION_ID_IDEAS_TRACKER;
@@ -131,7 +132,8 @@ export function IdeasProvider(props) {
         completed: idea.completed || false,
         dueDate: idea.dueDate || null,
         recurrence: idea.recurrence || null,
-        subtasks: idea.subtasks || null
+        subtasks: idea.subtasks || null,
+        severity: normalizeSeverity(idea.severity)
       };
 
       const response = await databases.createDocument(
@@ -175,7 +177,7 @@ export function IdeasProvider(props) {
           taskTitle: task.title,
           userId: task.userId,
           userName: task.userName,
-          before: { title: task.title, description: task.description, tags: task.tags, dueDate: task.dueDate, completed: task.completed, recurrence: task.recurrence },
+          before: { title: task.title, description: task.description, tags: task.tags, dueDate: task.dueDate, completed: task.completed, recurrence: task.recurrence, severity: task.severity },
           after: null,
           meta,
         });
@@ -312,6 +314,7 @@ export function IdeasProvider(props) {
         dueDate: toLocalDateString(nextDueDate),
         completed: false,
         recurrence: completedTask.recurrence,
+        severity: normalizeSeverity(completedTask.severity),
         parentTaskId: completedTask.$id, // Reference to the original task
         subtasks: null // Clear checklist for next occurrence
       };

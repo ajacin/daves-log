@@ -6,6 +6,7 @@ import { bottomNavItems } from '../lib/navigation'
 import { useIdeas } from '../lib/context/ideas'
 import { useUser } from '../lib/context/user'
 import { AITaskGenerator } from './tasks/AITaskGenerator'
+import { normalizeSeverity } from '../lib/utils/taskSyntax'
 
 export function BottomNav () {
   const location = useLocation()
@@ -41,7 +42,8 @@ export function BottomNav () {
           entryDate: new Date().toISOString(),
           tags: finalTags,
           completed: false,
-          dueDate: task.dueDate || null
+          dueDate: task.dueDate || null,
+          severity: normalizeSeverity(task.severity)
         }, { source: quickAddMode === 'shopping' ? 'shopping-quick-add' : 'ai-generator' })
         if (success) successCount += 1
       } catch (err) {

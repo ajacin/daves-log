@@ -10,6 +10,13 @@ import {
   faShoppingCart,
 } from "@fortawesome/free-solid-svg-icons";
 import { generateTasks } from "../../lib/api/aiTaskGen";
+import { SeverityControl } from "./SeverityControl";
+import {
+  DEFAULT_SEVERITY,
+  extractTrailingTags,
+  mergeTags,
+  normalizeSeverity,
+} from "../../lib/utils/taskSyntax";
 
 // ─── Helpers ────────────────────────────────────────────────
 
@@ -106,11 +113,22 @@ export function AITaskGenerator({ isOpen, onClose, onTasksApproved, userId, mode
 
       if (controller.signal.aborted) return;
 
-      const enriched = (result.tasks || []).map((t) => ({
-        ...t,
-        id: nextId(),
-        selected: true,
-      }));
+      const enriched = (result.tasks || []).map((task) => {
+        // Pull any trailing #tag / #4 out of the title even if the model
+        // returned it inline instead of as metadata.
+        const parsedTitle = extractTrailingTags(task.title);
+
+        return {
+          ...task,
+          id: nextId(),
+          selected: true,
+          title: parsedTitle.title || task.title,
+          tags: mergeTags(task.tags || [], parsedTitle.tags),
+          severity: parsedTitle.severity != null
+            ? parsedTitle.severity
+            : normalizeSeverity(task.severity, DEFAULT_SEVERITY),
+        };
+      });
 
       if (enriched.length === 0) {
         setError("No tasks could be extracted. Try being more specific or adding more detail.");
@@ -158,6 +176,7 @@ export function AITaskGenerator({ isOpen, onClose, onTasksApproved, userId, mode
           description: t.description || "",
           dueDate: t.dueDate || null,
           tags: t.tags || [],
+          severity: normalizeSeverity(t.severity, DEFAULT_SEVERITY),
         }))
       );
       onClose();
@@ -272,7 +291,7 @@ export function AITaskGenerator({ isOpen, onClose, onTasksApproved, userId, mode
                 <span>
                   {isShopping
                     ? "List what you need. Say the store (e.g. \u201Cfrom Walmart\u201D) and AI splits each item into its own entry."
-                    : "Paste your notes, thoughts, or a brain dump below. AI will extract tasks with dates and tags."}
+                    : "Paste your notes, thoughts, or a brain dump below. AI will extract tasks with dates, tags, and severity. End a task with #work or #4."}
                 </span>
                 <span className="text-td-faint tabular-nums">
                   {inputText.length}/{MAX_INPUT_LENGTH}
@@ -295,7 +314,7 @@ export function AITaskGenerator({ isOpen, onClose, onTasksApproved, userId, mode
                 placeholder={
                   isShopping
                     ? `apples and bananas from walmart\nmilk\neggs and cheese from costco\ndiapers from pharmacy`
-                    : `Buy groceries and milk tomorrow at Walmart\nCall the dentist about teeth cleaning next Tuesday\nPay rent by the 1st of next month\nPrepare slides for team meeting on Friday\nGym workout every weekday\nPick up kids from school today at 3pm`
+                    : `Buy groceries and milk tomorrow at Walmart #shopping\nCall the dentist about teeth cleaning next Tuesday #health #2\nPay rent by the 1st of next month #finance #4\nPrepare slides for team meeting on Friday #work\nGym workout every weekday #fitness\nPick up kids from school today at 3pm #kids`
                 }
               />
 
@@ -517,6 +536,9 @@ function TaskCard({
                 · {task.tags.length} tag{task.tags.length !== 1 ? "s" : ""}
               </span>
             )}
+            <span className="text-td-faint">
+              · S{normalizeSeverity(task.severity, DEFAULT_SEVERITY)}
+            </span>
           </div>
           {isExpanded && (
             <textarea
@@ -554,6 +576,18 @@ function TaskCard({
       {/* Expanded details */}
       {isExpanded && (
         <div className="px-2.5 pb-2.5 space-y-2 border-t border-td-border/30 pt-2">
+          {/* Severity */}
+          <div className="flex items-center gap-2">
+            <label className="text-td-xs text-td-faint shrink-0 w-16">
+              Severity
+            </label>
+            <SeverityControl
+              value={task.severity}
+              onChange={(value) => onUpdate("severity", value)}
+              label=""
+            />
+          </div>
+
           {/* Due date */}
           <div className="flex items-center gap-2">
             <label className="text-td-xs text-td-faint shrink-0 w-16">

@@ -11,7 +11,10 @@ import { Invitees } from "./pages/Invitees";
 import { ActivityLog } from "./pages/ActivityLog";
 import { ShoppingList } from "./pages/ShoppingList";
 import { More } from "./pages/More";
+import { Settings } from "./pages/Settings";
 import { useUser } from "./lib/context/user";
+import { useSettings } from "./lib/context/settings";
+import { useEffect } from "react";
 import { ProtectedLayout } from "./components/ProtectedLayout";
 import { UserProvider } from "./lib/context/user";
 import { IdeasProvider } from "./lib/context/ideas";
@@ -29,6 +32,7 @@ function ProtectedRoutes() {
         <Route path="view-activities" element={<ViewActivities />} />
         <Route path="shopping" element={<ShoppingList />} />
         <Route path="more" element={<More />} />
+        <Route path="settings" element={<Settings />} />
         <Route path="automations" element={<Automations />} />
         <Route path="invitees" element={<Invitees />} />
         <Route path="activity-log" element={<ActivityLog />} />
@@ -49,7 +53,13 @@ function App() {
 // Moving inside UserProvider to avoid circular dependency
 function AppRoutes() {
   const { current: user } = useUser();
-  
+  const loadPreferences = useSettings((state) => state.loadPreferences);
+
+  // Task colors live in Appwrite account prefs; hydrate them once per login.
+  useEffect(() => {
+    if (user) loadPreferences();
+  }, [user, loadPreferences]);
+
   return (
     <IdeasProvider>
       <BabyActivitiesProvider>
