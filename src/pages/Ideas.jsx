@@ -2114,15 +2114,11 @@ export function Ideas() {
   };
 
   const handleTaskDrop = async (taskId, columnType, targetDate) => {
-    console.log('🚀 handleTaskDrop called:', { taskId, columnType, targetDate });
-
     const task = ideas.current.find(t => t.$id === taskId);
     if (!task) {
-      console.error('❌ Task not found:', taskId);
+      console.error('Task not found:', taskId);
       return;
     }
-
-    console.log('📋 Current task:', { title: task.title, currentDueDate: task.dueDate });
 
     let newDueDate = null;
 
@@ -2143,27 +2139,19 @@ export function Ideas() {
       newDueDate = toLocalDateString(dateInfo.yesterday);
     } else {
       // Columns without a specific target date (remainingWeek, future)
-      console.log('⚠️ No target date for column type:', columnType);
       newDueDate = toLocalDateString(dateInfo.today);
     }
 
     const currentDatePart = task.dueDate ? task.dueDate.split('T')[0] : null;
 
-    console.log('📅 Calculated newDueDate:', newDueDate);
-    console.log('🔄 Comparison:', { current: currentDatePart, new: newDueDate, same: currentDatePart === newDueDate });
-
     // Don't update if the calendar day is the same (normalize ISO vs YYYY-MM-DD)
     if (currentDatePart === newDueDate) {
-      console.log('⏭️ Skipping update - dates are the same');
       return;
     }
 
-    console.log('💾 Updating task with new due date...');
     const success = await ideas.update(taskId, {
       dueDate: newDueDate
     }, { source: 'drag-drop', columnType });
-
-    console.log('✅ Update result:', success);
 
     if (success) {
       const columnName = columnType === 'unscheduled' ? 'unscheduled' : 

@@ -70,6 +70,20 @@ const today = new Date();
 today.setHours(0, 0, 0, 0);
 const todayStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
 
+const tomorrow = new Date(today);
+tomorrow.setDate(tomorrow.getDate() + 1);
+const tomorrowStr = `${tomorrow.getFullYear()}-${String(tomorrow.getMonth() + 1).padStart(2, '0')}-${String(tomorrow.getDate()).padStart(2, '0')}`;
+
+function getCard(title) {
+  const titleNode = screen.getAllByText(title)[0];
+  return titleNode.closest('[data-severity]');
+}
+
+function getDesktopColumn(title) {
+  const heading = screen.getAllByText(title).find((node) => node.tagName === 'H3');
+  return heading ? heading.closest('.rounded-xl') : null;
+}
+
 function makeTask(overrides = {}) {
   return {
     $id: `task-${Math.random().toString(36).slice(2, 8)}`,
@@ -511,5 +525,303 @@ describe('Edit modal subtask management', () => {
     const savedSubtasks = JSON.parse(mockUpdate.mock.calls[0][1].subtasks);
     expect(savedSubtasks).toHaveLength(2);
     expect(savedSubtasks.map(s => s.text)).toEqual(['First', 'Third']);
+  });
+});
+
+// ── 6. Board layout: separated columns and cards ─────────────────────────────
+
+describe('Task board card structure', () => {
+  it('renders rounded column cards with gaps and distinct task cards', async () => {
+    mockIdeasData = [
+      makeTask({ $id: 'layout-1', title: 'Layout Task', tags: ['finance'], dueDate: todayStr }),
+    ];
+
+    render(<Ideas />);
+    await waitFor(() => {
+      expect(screen.queryByText('Loading…')).not.toBeInTheDocument();
+    });
+
+    const column = getDesktopColumn('TODAY');
+    expect(column).not.toBeNull();
+    expect(column).toHaveClass('rounded-xl', 'border', 'border-td-border');
+    expect(column.parentElement).toHaveClass('gap-4', 'p-4');
+
+    const card = getCard('Layout Task');
+    expect(card).not.toBeNull();
+    expect(card).toHaveClass('task-card', 'rounded-[10px]', 'border', 'p-3');
+    expect(card.parentElement).toHaveClass('space-y-2.5');
+  });
+
+  it('collapses multiple tags into one summary and expands to show all', async () => {
+    mockIdeasData = [
+      makeTask({
+        $id: 'multi-tag',
+        title: 'Multi Tag Task',
+        tags: ['finance', 'subscription', 'documents'],
+        dueDate: todayStr,
+      }),
+    ];
+
+    render(<Ideas />);
+    await waitFor(() => {
+      expect(screen.queryByText('Loading…')).not.toBeInTheDocument();
+    });
+
+    const card = getCard('Multi Tag Task');
+    expect(within(card).getByText('finance')).toBeInTheDocument();
+    expect(within(card).queryByText('subscription')).not.toBeInTheDocument();
+    expect(within(card).getByText('+2')).toBeInTheDocument();
+
+    fireEvent.click(within(card).getByRole('button', { name: /expand task details/i }));
+
+    expect(within(card).getByText('subscription')).toBeInTheDocument();
+    expect(within(card).getByText('documents')).toBeInTheDocument();
+    expect(within(card).queryByText('+2')).not.toBeInTheDocument();
+  });
+});
+
+// ── 7. Checkbox accessibility and contrast ───────────────────────────────────
+
+describe('Task card checkbox accessibility', () => {
+  it('exposes checkbox semantics and high-contrast styling', async () => {
+    mockIdeasData = [
+      makeTask({ $id: 'check-1', title: 'Check Me', dueDate: todayStr }),
+    ];
+
+    render(<Ideas />);
+    await waitFor(() => {
+      expect(screen.queryByText('Loading…')).not.toBeInTheDocument();
+    });
+
+    const card = getCard('Check Me');
+    const checkbox = within(card).getByRole('checkbox', {
+      name: /mark "check me" complete/i,
+    });
+
+    expect(checkbox).toHaveAttribute('aria-checked', 'false');
+    expect(checkbox).toHaveClass(
+      'border-td-text',
+      'bg-white',
+      'focus-visible:outline-2',
+      'after:-inset-2'
+    );
+
+    fireEvent.click(checkbox);
+    await waitFor(() => {
+      expect(mockToggleComplete).toHaveBeenCalledWith('check-1');
+    });
+  });
+
+  it('uses a filled checkbox and no whole-card opacity when complete', async () => {
+    mockIdeasData = [
+      makeTask({
+        $id: 'check-2',
+        title: 'Done Task',
+        completed: true,
+        completedAt: new Date().toISOString(),
+        dueDate: todayStr,
+      }),
+    ];
+
+    render(<Ideas />);
+    await waitFor(() => {
+      expect(screen.queryByText('Loading…')).not.toBeInTheDocument();
+    });
+
+    const card = getCard('Done Task');
+    const checkbox = within(card).getByRole('checkbox', {
+      name: /mark "done task" incomplete/i,
+    });
+
+    expect(checkbox).toHaveAttribute('aria-checked', 'true');
+    expect(checkbox).toHaveClass('border-td-text', 'bg-td-text');
+    expect(card).not.toHaveClass('opacity-60');
+    expect(within(card).getByText('Done Task')).toHaveClass('line-through', 'text-td-muted');
+  });
+});
+
+// ── 8. Column header actions and quick add ──────────────────────────────────
+
+describe('Task column header and quick add', () => {
+  it('renders count/actions and focuses quick add from the + button', async () => {
+    mockIdeasData = [
+      makeTask({ $id: 'col-1', title: 'Column Task', dueDate: todayStr }),
+    ];
+
+    render(<Ideas />);
+    await waitFor(() => {
+      expect(screen.queryByText('Loading…')).not.toBeInTheDocument();
+    });
+
+    const column = getDesktopColumn('TODAY');
+    const heading = within(column).getByRole('heading', { name: /TODAY/i });
+    expect(within(heading.parentElement).getByText('1')).toBeInTheDocument();
+
+    fireEvent.click(within(column).getByRole('button', { name: 'Add task to TODAY' }));
+    expect(document.activeElement).toHaveAttribute('placeholder', 'Add a task…');
+
+    const quickAddForm = within(column).getByPlaceholderText('Add a task…').closest('form');
+    expect(quickAddForm).toHaveClass('quick-add-box', 'rounded-lg', 'border');
+  });
+
+  it('toggles hide-completed and work-section from the column menu', async () => {
+    mockIdeasData = [
+      makeTask({ $id: 'col-2', title: 'Menu Column Task', dueDate: todayStr }),
+    ];
+
+    render(<Ideas />);
+    await waitFor(() => {
+      expect(screen.queryByText('Loading…')).not.toBeInTheDocument();
+    });
+
+    const column = getDesktopColumn('TODAY');
+    fireEvent.click(within(column).getByRole('button', { name: 'TODAY column options' }));
+    expect(within(column).getByText('Add task')).toBeInTheDocument();
+
+    fireEvent.click(within(column).getByText('Hide completed'));
+    expect(screen.getByTitle('Show done')).toBeInTheDocument();
+
+    fireEvent.click(within(column).getByRole('button', { name: 'TODAY column options' }));
+    fireEvent.click(within(column).getByText('Pin work tasks'));
+    expect(screen.getByTitle('Unpin work tasks')).toBeInTheDocument();
+  });
+});
+
+// ── 9. Unified task action menu ─────────────────────────────────────────────
+
+describe('Task card action menu', () => {
+  const menuTask = () => makeTask({
+    $id: 'menu-1',
+    title: 'Menu Task',
+    dueDate: todayStr,
+  });
+
+  async function openMenuFor(title) {
+    const card = getCard(title);
+    fireEvent.click(within(card).getByRole('button', { name: `Actions for ${title}` }));
+    return screen.getByRole('menu', { name: `Actions for ${title}` });
+  }
+
+  async function renderMenuTask() {
+    mockIdeasData = [menuTask()];
+    render(<Ideas />);
+    await waitFor(() => {
+      expect(screen.queryByText('Loading…')).not.toBeInTheDocument();
+    });
+  }
+
+  it('offers Edit, Move to, Due Date and Delete', async () => {
+    await renderMenuTask();
+    const menu = await openMenuFor('Menu Task');
+
+    expect(within(menu).getByRole('menuitem', { name: /Edit/ })).toBeInTheDocument();
+    expect(within(menu).getByRole('menuitem', { name: /Move to/ })).toBeInTheDocument();
+    expect(within(menu).getByRole('menuitem', { name: /Due Date/ })).toBeInTheDocument();
+    expect(within(menu).getByRole('menuitem', { name: /Delete/ })).toBeInTheDocument();
+  });
+
+  it('reschedules from the Due Date submenu and date picker', async () => {
+    await renderMenuTask();
+    const menu = await openMenuFor('Menu Task');
+
+    fireEvent.click(within(menu).getByRole('menuitem', { name: /Due Date/ }));
+    expect(within(menu).getByText('Pick a date')).toBeInTheDocument();
+
+    fireEvent.click(within(menu).getByText('Tomorrow'));
+    await waitFor(() => {
+      expect(mockUpdate).toHaveBeenCalledWith(
+        'menu-1',
+        { dueDate: tomorrowStr },
+        expect.anything()
+      );
+    });
+  });
+
+  it('moves to Unscheduled and deletes through the menu', async () => {
+    await renderMenuTask();
+    let menu = await openMenuFor('Menu Task');
+
+    fireEvent.click(within(menu).getByRole('menuitem', { name: /Move to/ }));
+    expect(within(menu).getByText('UNSCHEDULED')).toBeInTheDocument();
+    expect(within(menu).queryByText('OVERDUE')).not.toBeInTheDocument();
+
+    fireEvent.click(within(menu).getByText('UNSCHEDULED'));
+    await waitFor(() => {
+      expect(mockUpdate).toHaveBeenCalledWith(
+        'menu-1',
+        { dueDate: null },
+        expect.anything()
+      );
+    });
+
+    // The async Move action closes the menu after the update resolves.
+    await waitFor(() => {
+      expect(screen.queryByRole('menu', { name: 'Actions for Menu Task' })).not.toBeInTheDocument();
+    });
+
+    menu = await openMenuFor('Menu Task');
+    fireEvent.click(within(menu).getByRole('menuitem', { name: /Delete/ }));
+    await waitFor(() => {
+      expect(mockRemove).toHaveBeenCalledWith('menu-1', expect.anything());
+    });
+  });
+
+  it('opens on right-click and closes on outside click or Escape', async () => {
+    await renderMenuTask();
+    const card = getCard('Menu Task');
+
+    fireEvent.contextMenu(card);
+    expect(screen.getByRole('menu', { name: 'Actions for Menu Task' })).toBeInTheDocument();
+
+    fireEvent.mouseDown(document.body);
+    expect(screen.queryByRole('menu', { name: 'Actions for Menu Task' })).not.toBeInTheDocument();
+
+    fireEvent.contextMenu(card);
+    expect(screen.getByRole('menu', { name: 'Actions for Menu Task' })).toBeInTheDocument();
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.queryByRole('menu', { name: 'Actions for Menu Task' })).not.toBeInTheDocument();
+  });
+});
+
+// ── 10. Task card metadata: due date, progress, links ───────────────────────
+
+describe('Task card metadata', () => {
+  it('renders relative due date, subtask progress, and domain link chips', async () => {
+    const subtasksJson = JSON.stringify([
+      { text: 'Step A', done: true },
+      { text: 'Step B', done: true },
+      { text: 'Step C', done: false },
+    ]);
+
+    mockIdeasData = [
+      makeTask({
+        $id: 'meta-1',
+        title: 'Meta Task',
+        tags: ['tech'],
+        dueDate: todayStr,
+        description: 'See https://codesignal.com/learn/path',
+        subtasks: subtasksJson,
+      }),
+    ];
+
+    render(<Ideas />);
+    await waitFor(() => {
+      expect(screen.queryByText('Loading…')).not.toBeInTheDocument();
+    });
+
+    const card = getCard('Meta Task');
+    const monthDay = today.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+
+    expect(within(card).getByText(`Today, ${monthDay}`)).toBeInTheDocument();
+    expect(within(card).getByText('tech')).toBeInTheDocument();
+
+    const progress = within(card).getByRole('progressbar');
+    expect(progress).toHaveAttribute('aria-valuenow', '2');
+    expect(progress).toHaveAttribute('aria-valuemax', '3');
+    expect(within(card).getByText('2/3 subtasks')).toBeInTheDocument();
+
+    const link = within(card).getByText('codesignal.com').closest('a');
+    expect(link).toHaveAttribute('href', 'https://codesignal.com/learn/path');
   });
 });
