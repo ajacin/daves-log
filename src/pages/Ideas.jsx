@@ -4,6 +4,7 @@ import { useUser } from "../lib/context/user";
 import { useIdeas } from "../lib/context/ideas";
 import { AITaskGenerator } from "../components/tasks/AITaskGenerator";
 import { SeverityControl } from "../components/tasks/SeverityControl";
+import { ConfirmDialog } from "../components/common/ConfirmDialog";
 import { generateTasks } from '../lib/api/aiTaskGen';
 import { useSettings } from "../lib/context/settings";
 import { useWorkspaces } from "../lib/context/workspaces";
@@ -1330,6 +1331,8 @@ export function Ideas() {
   const aiAbortRef = useRef(null);
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
   const [editingTask, setEditingTask] = useState(null);
+  const [taskToDelete, setTaskToDelete] = useState(null);
+  const [isDeletingTask, setIsDeletingTask] = useState(false);
   const [editTitle, setEditTitle] = useState("");
   const [editWorkspaceId, setEditWorkspaceId] = useState("");
   const [editDescription, setEditDescription] = useState("");
@@ -2235,12 +2238,23 @@ export function Ideas() {
     }
   };
 
-  const handleDeleteTask = async (taskId) => {
-    if (!window.confirm("Are you sure you want to delete this task?")) return;
+  const handleDeleteTask = (taskId) => {
+    const task = ideas.current.find((item) => item.$id === taskId);
+    if (!task) return;
+    setIsDeletingTask(false);
+    setTaskToDelete(task);
+  };
 
-    const success = await ideas.remove(taskId, { source: 'manual-delete' });
+  const handleConfirmDeleteTask = async () => {
+    if (!taskToDelete) return;
+
+    setIsDeletingTask(true);
+    const success = await ideas.remove(taskToDelete.$id, { source: 'manual-delete' });
+    setIsDeletingTask(false);
+
     if (success) {
       toast.success("Task deleted successfully!");
+      setTaskToDelete(null);
     } else {
       toast.error("Failed to delete task");
     }
@@ -4194,7 +4208,7 @@ Rules:
 
                   <div>
                     <span className="mb-3 block text-td-base font-semibold tracking-[-0.01em] text-td-text">
-                      Checklist
+                      Checklist (subtasks)
                     </span>
                     {editSubtasks.length > 0 && (
                       <ul className="mb-3 list-none space-y-1 p-0 m-0">
@@ -4434,6 +4448,20 @@ Rules:
           </div>
         </div>
       )}
+
+      <ConfirmDialog
+        isOpen={Boolean(taskToDelete)}
+        title="Delete task?"
+        description={
+          taskToDelete
+            ? `“${taskToDelete.title}” will be permanently deleted. This can’t be undone.`
+            : ''
+        }
+        confirmLabel="Delete task"
+        isBusy={isDeletingTask}
+        onConfirm={handleConfirmDeleteTask}
+        onCancel={() => setTaskToDelete(null)}
+      />
 
       {/* Recurring Task Info Modal */}
       {showRecurringInfo && (

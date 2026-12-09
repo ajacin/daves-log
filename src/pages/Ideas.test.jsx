@@ -528,7 +528,7 @@ describe('Edit modal subtask management', () => {
     // Find the delete buttons (× icons) in the checklist section
     // Each subtask row has a delete button with a FontAwesome × icon
     const editModal = screen.getByRole('dialog');
-    const checklistLabel = within(editModal).getByText('Checklist');
+    const checklistLabel = within(editModal).getByText('Checklist (subtasks)');
     const checklistSection = checklistLabel.closest('div');
     
     // Get all subtask row delete buttons (the ones with × icon at the end)
@@ -786,9 +786,31 @@ describe('Task card action menu', () => {
 
     menu = await openMenuFor('Menu Task');
     fireEvent.click(within(menu).getByRole('menuitem', { name: /Delete/ }));
+
+    // The native confirm is replaced by an in-app dialog.
+    const dialog = await screen.findByRole('alertdialog');
+    expect(within(dialog).getByText('Delete task?')).toBeInTheDocument();
+    expect(mockRemove).not.toHaveBeenCalled();
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete task' }));
     await waitFor(() => {
       expect(mockRemove).toHaveBeenCalledWith('menu-1', expect.anything());
     });
+    await waitFor(() => {
+      expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+    });
+  });
+
+  it('cancels task deletion from the confirmation dialog', async () => {
+    await renderMenuTask();
+    const menu = await openMenuFor('Menu Task');
+
+    fireEvent.click(within(menu).getByRole('menuitem', { name: /Delete/ }));
+    const dialog = await screen.findByRole('alertdialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+    expect(mockRemove).not.toHaveBeenCalled();
   });
 
   it('opens on right-click and closes on outside click or Escape', async () => {
