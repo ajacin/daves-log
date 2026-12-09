@@ -555,6 +555,70 @@ describe('Edit modal subtask management', () => {
     expect(savedSubtasks).toHaveLength(2);
     expect(savedSubtasks.map(s => s.text)).toEqual(['First', 'Third']);
   });
+
+  it('changes the workspace through the custom listbox', async () => {
+    mockIdeasData = [taskWithSubtasks];
+
+    render(<Ideas />);
+    await waitFor(() => {
+      expect(screen.queryByText('Loading…')).not.toBeInTheDocument();
+    });
+
+    const taskRow = screen.getByText('Editable Task').closest('.group');
+    const menuBtn = within(taskRow).getAllByRole('button').find(btn =>
+      btn.querySelector('[data-testid="fa-icon"]') && btn.textContent === ''
+    );
+    fireEvent.click(menuBtn);
+    fireEvent.click(await screen.findByText('Edit'));
+
+    const dialog = screen.getByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Workspace: Personal' }));
+
+    const listbox = within(dialog).getByRole('listbox');
+    expect(
+      within(listbox).getByRole('option', { name: 'Personal' })
+    ).toHaveAttribute('aria-selected', 'true');
+
+    fireEvent.click(within(listbox).getByRole('option', { name: 'Work' }));
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+
+    const saveBtn = screen.getByText('Save changes');
+    await act(async () => {
+      fireEvent.click(saveBtn);
+    });
+
+    expect(mockUpdate).toHaveBeenCalledTimes(1);
+    expect(mockUpdate.mock.calls[0][1]).toEqual(
+      expect.objectContaining({ workspaceId: 'work_user-1' })
+    );
+  });
+
+  it('closes the workspace listbox on Escape without closing the dialog', async () => {
+    mockIdeasData = [taskWithSubtasks];
+
+    render(<Ideas />);
+    await waitFor(() => {
+      expect(screen.queryByText('Loading…')).not.toBeInTheDocument();
+    });
+
+    const taskRow = screen.getByText('Editable Task').closest('.group');
+    const menuBtn = within(taskRow).getAllByRole('button').find(btn =>
+      btn.querySelector('[data-testid="fa-icon"]') && btn.textContent === ''
+    );
+    fireEvent.click(menuBtn);
+    fireEvent.click(await screen.findByText('Edit'));
+
+    const dialog = screen.getByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Workspace: Personal' }));
+
+    const listbox = within(dialog).getByRole('listbox');
+    fireEvent.keyDown(within(listbox).getByRole('option', { name: 'Work' }), {
+      key: 'Escape',
+    });
+
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+  });
 });
 
 // ── 6. Board layout: separated columns and cards ─────────────────────────────

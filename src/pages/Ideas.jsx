@@ -23,6 +23,7 @@ import {
 } from "../lib/workspaces/scope";
 import { WorkspaceSwitcher } from "../components/workspaces/WorkspaceSwitcher";
 import { WorkspacePicker } from "../components/workspaces/WorkspacePicker";
+import { WorkspaceSelect } from "../components/workspaces/WorkspaceSelect";
 import { WorkspaceDialog } from "../components/workspaces/WorkspaceDialog";
 import { WorkspaceManageDialog } from "../components/workspaces/WorkspaceManageDialog";
 import { WorkspaceShareDialog } from "../components/workspaces/WorkspaceShareDialog";
@@ -1357,6 +1358,7 @@ export function Ideas() {
   const mobileToolsRef = useRef(null);
   const editModalRef = useRef(null);
   const editTagInputRef = useRef(null);
+  const editWorkspaceMenuOpenRef = useRef(false);
 
   // Edit modal: Escape closes, and Tab is trapped between the dialog's controls.
   useEffect(() => {
@@ -1370,6 +1372,8 @@ export function Ideas() {
 
     const handleKeyDown = (event) => {
       if (event.key === 'Escape') {
+        // Let an open workspace listbox consume Escape first.
+        if (editWorkspaceMenuOpenRef.current) return;
         event.preventDefault();
         event.stopPropagation();
         setIsEditModalOpen(false);
@@ -1392,7 +1396,10 @@ export function Ideas() {
     };
 
     document.addEventListener('keydown', handleKeyDown, true);
-    return () => document.removeEventListener('keydown', handleKeyDown, true);
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown, true);
+      editWorkspaceMenuOpenRef.current = false;
+    };
   }, [isEditModalOpen]);
 
   const initRef = useRef(false);
@@ -4305,18 +4312,14 @@ Rules:
                         <label htmlFor="edit-task-workspace" className="mb-2 block text-td-sm font-medium text-td-muted">
                           Workspace
                         </label>
-                        <select
+                        <WorkspaceSelect
                           id="edit-task-workspace"
                           value={editWorkspaceId}
-                          onChange={(e) => setEditWorkspaceId(e.target.value)}
-                          className="etm-control text-td-sm"
-                        >
-                          {getSelectableWorkspaces(workspaces).map((workspace) => (
-                            <option key={workspace.$id} value={workspace.$id}>
-                              {workspace.name}
-                            </option>
-                          ))}
-                        </select>
+                          onChange={setEditWorkspaceId}
+                          onOpenChange={(open) => {
+                            editWorkspaceMenuOpenRef.current = open;
+                          }}
+                        />
                       </div>
 
                       <div>
