@@ -2,6 +2,12 @@ import React from 'react';
 import { render, screen, fireEvent, within, waitFor, act } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Ideas } from './Ideas';
+import { useWorkspaces } from '../lib/context/workspaces';
+import {
+  ALL_WORKSPACES_ID,
+  buildPersonalWorkspace,
+  buildWorkWorkspace,
+} from '../lib/constants/workspaces';
 
 // ── Mocks ──────────────────────────────────────────────────────────────────────
 
@@ -96,6 +102,7 @@ function makeTask(overrides = {}) {
     subtasks: null,
     userId: 'user-1',
     userName: 'Test User',
+    workspaceId: 'personal_user-1',
     entryDate: new Date().toISOString(),
     $createdAt: new Date().toISOString(),
     $updatedAt: new Date().toISOString(),
@@ -115,6 +122,25 @@ beforeEach(() => {
   mockInit = jest.fn().mockResolvedValue(undefined);
   mockUserCurrent = defaultUser;
   window.confirm = jest.fn(() => true);
+
+  const workspaceUser = {
+    $id: 'user-1',
+    name: 'Test User',
+    email: 'test@example.com',
+  };
+  useWorkspaces.setState({
+    workspaces: [
+      buildPersonalWorkspace(workspaceUser),
+      buildWorkWorkspace(workspaceUser),
+    ],
+    currentUser: workspaceUser,
+    currentUserId: 'user-1',
+    activeWorkspaceId: 'personal_user-1',
+    lastConcreteWorkspaceId: 'personal_user-1',
+    isLoaded: true,
+    isLoading: false,
+    error: null,
+  });
 });
 
 // ── 1. QuickAddTask: adds subtasks and clears input after submission ──────────
@@ -254,14 +280,13 @@ describe('TaskItem expand details', () => {
   });
 });
 
-// ── 3. TimelineColumn: filters pinned work tasks when showWorkSection is true ─
+// ── 3. Workspace scoping and All view ────────────────────────────────────────
 
-describe('TimelineColumn work section filtering', () => {
-  it('displays pinned work tasks separately when showWorkSection is toggled on', async () => {
+describe('Workspace scoping', () => {
+  it('shows only the active workspace and switches via the switcher', async () => {
     mockIdeasData = [
-      makeTask({ $id: 'work-1', title: 'Work Task Alpha', tags: ['fs'], dueDate: todayStr }),
-      makeTask({ $id: 'personal-1', title: 'Personal Task Beta', tags: ['personal'], dueDate: todayStr }),
-      makeTask({ $id: 'work-2', title: 'Work Task Gamma', tags: ['fs', 'urgent'], dueDate: todayStr }),
+      makeTask({ $id: 'p1', title: 'Personal task', workspaceId: 'personal_user-1' }),
+      makeTask({ $id: 'w1', title: 'Work task', workspaceId: 'work_user-1' }),
     ];
 
     render(<Ideas />);
@@ -269,72 +294,30 @@ describe('TimelineColumn work section filtering', () => {
       expect(screen.queryByText('Loading…')).not.toBeInTheDocument();
     });
 
-    // Before toggling: all tasks visible, no "Work" section header
-    expect(screen.getByText('Work Task Alpha')).toBeInTheDocument();
-    expect(screen.getByText('Personal Task Beta')).toBeInTheDocument();
-    expect(screen.getByText('Work Task Gamma')).toBeInTheDocument();
-    expect(screen.queryByText('Work')).not.toBeInTheDocument();
+    expect(screen.getByText('Personal task')).toBeInTheDocument();
+    expect(screen.queryByText('Work task')).not.toBeInTheDocument();
 
-    // Click the work section toggle (briefcase icon button)
-    const workToggle = screen.getByTitle('Pin work tasks to top');
-    fireEvent.click(workToggle);
-
-    // Now "Work" header(s) should appear in columns that have fs-tagged tasks
-    await waitFor(() => {
-      const workHeaders = screen.getAllByText('Work');
-      expect(workHeaders.length).toBeGreaterThan(0);
-    });
-
-    // All three tasks should still be visible
-    expect(screen.getByText('Work Task Alpha')).toBeInTheDocument();
-    expect(screen.getByText('Personal Task Beta')).toBeInTheDocument();
-    expect(screen.getByText('Work Task Gamma')).toBeInTheDocument();
-  });
-});
-
-// ── 4. Ideas component: toggles showWorkSection and renders work section ──────
-
-describe('Ideas showWorkSection toggle', () => {
-  it('toggles showWorkSection state via the briefcase button', async () => {
-    mockIdeasData = [
-      makeTask({ $id: 'fs-task', title: 'FS tagged task', tags: ['fs'], dueDate: todayStr }),
-    ];
-
-    render(<Ideas />);
-    await waitFor(() => {
-      expect(screen.queryByText('Loading…')).not.toBeInTheDocument();
-    });
-
-    // Initially no "Work" section headers
-    expect(screen.queryByText('Work')).not.toBeInTheDocument();
-
-    // Toggle ON
-    const toggleBtn = screen.getByTitle('Pin work tasks to top');
-    fireEvent.click(toggleBtn);
+    fireEvent.click(
+      screen.getByRole('button', { name: /Switch workspace, currently Personal/i })
+    );
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Work' }));
 
     await waitFor(() => {
-      expect(screen.getAllByText('Work').length).toBeGreaterThan(0);
+      expect(screen.getByText('Work task')).toBeInTheDocument();
     });
-
-    // Title should change after toggle
-    expect(screen.getByTitle('Unpin work tasks')).toBeInTheDocument();
-
-    // Toggle OFF
-    fireEvent.click(screen.getByTitle('Unpin work tasks'));
-
-    await waitFor(() => {
-      expect(screen.queryByText('Work')).not.toBeInTheDocument();
-    });
-
-    // Title reverts
-    expect(screen.getByTitle('Pin work tasks to top')).toBeInTheDocument();
+    expect(screen.queryByText('Personal task')).not.toBeInTheDocument();
   });
 
-  it('renders work section tasks correctly in list view', async () => {
+  it('All workspaces shows user-facing workspaces and excludes Shopping', async () => {
     mockIdeasData = [
-      makeTask({ $id: 'fs-1', title: 'Work item 1', tags: ['fs'], dueDate: todayStr }),
-      makeTask({ $id: 'fs-2', title: 'Work item 2', tags: ['fs'], dueDate: todayStr }),
-      makeTask({ $id: 'reg-1', title: 'Regular item', tags: [], dueDate: todayStr }),
+      makeTask({ $id: 'p1', title: 'Personal task', workspaceId: 'personal_user-1' }),
+      makeTask({ $id: 'w1', title: 'Work task', workspaceId: 'work_user-1' }),
+      makeTask({
+        $id: 's1',
+        title: 'Shopping task',
+        workspaceId: 'shopping',
+        tags: ['shopping'],
+      }),
     ];
 
     render(<Ideas />);
@@ -342,23 +325,69 @@ describe('Ideas showWorkSection toggle', () => {
       expect(screen.queryByText('Loading…')).not.toBeInTheDocument();
     });
 
-    // Switch to list view
-    const listBtn = screen.getByText('list');
-    fireEvent.click(listBtn);
-
-    // Toggle work section on
-    const workToggle = screen.getByTitle('Pin work tasks to top');
-    fireEvent.click(workToggle);
+    fireEvent.click(
+      screen.getByRole('button', { name: /Switch workspace, currently Personal/i })
+    );
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'All workspaces' }));
 
     await waitFor(() => {
-      const workHeaders = screen.getAllByText('Work');
-      expect(workHeaders.length).toBeGreaterThan(0);
+      expect(screen.getByText('Personal task')).toBeInTheDocument();
+      expect(screen.getByText('Work task')).toBeInTheDocument();
+    });
+    expect(screen.queryByText('Shopping task')).not.toBeInTheDocument();
+  });
+
+  it('moves a task to another workspace from the card menu', async () => {
+    mockIdeasData = [
+      makeTask({ $id: 'move-1', title: 'Move me', workspaceId: 'personal_user-1' }),
+    ];
+
+    render(<Ideas />);
+    await waitFor(() => {
+      expect(screen.queryByText('Loading…')).not.toBeInTheDocument();
     });
 
-    // All tasks still visible
-    expect(screen.getByText('Work item 1')).toBeInTheDocument();
-    expect(screen.getByText('Work item 2')).toBeInTheDocument();
-    expect(screen.getByText('Regular item')).toBeInTheDocument();
+    const card = getCard('Move me');
+    fireEvent.click(within(card).getByRole('button', { name: /Actions for Move me/i }));
+    fireEvent.click(screen.getByRole('menuitem', { name: /Workspace/i }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Work' }));
+
+    await waitFor(() => {
+      expect(mockUpdate).toHaveBeenCalledWith(
+        'move-1',
+        { workspaceId: 'work_user-1' },
+        expect.objectContaining({ source: 'workspace-change' })
+      );
+    });
+  });
+
+  it('requires choosing a workspace before adding from All', async () => {
+    useWorkspaces.setState({ activeWorkspaceId: ALL_WORKSPACES_ID });
+    mockIdeasData = [];
+
+    render(<Ideas />);
+    await waitFor(() => {
+      expect(screen.queryByText('Loading…')).not.toBeInTheDocument();
+    });
+
+    const input = screen.getAllByLabelText('Add a task')[0];
+    fireEvent.change(input, { target: { value: 'New all task' } });
+    fireEvent.submit(input.closest('form'));
+
+    const dialog = await screen.findByRole('dialog', {
+      name: 'Add to which workspace?',
+    });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Work' }));
+
+    await waitFor(() => {
+      expect(mockAdd).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: 'New all task',
+          workspaceId: 'work_user-1',
+        }),
+        expect.objectContaining({ source: 'manual' })
+      );
+    });
   });
 });
 
@@ -664,7 +693,7 @@ describe('Task column header and quick add', () => {
     expect(quickAddForm).toHaveClass('quick-add-box', 'rounded-lg', 'border');
   });
 
-  it('toggles hide-completed and work-section from the column menu', async () => {
+  it('toggles hide-completed from the column menu', async () => {
     mockIdeasData = [
       makeTask({ $id: 'col-2', title: 'Menu Column Task', dueDate: todayStr }),
     ];
@@ -680,10 +709,6 @@ describe('Task column header and quick add', () => {
 
     fireEvent.click(within(column).getByText('Hide completed'));
     expect(screen.getByTitle('Show done')).toBeInTheDocument();
-
-    fireEvent.click(within(column).getByRole('button', { name: 'TODAY column options' }));
-    fireEvent.click(within(column).getByText('Pin work tasks'));
-    expect(screen.getByTitle('Unpin work tasks')).toBeInTheDocument();
   });
 });
 

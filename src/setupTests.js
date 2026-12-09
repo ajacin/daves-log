@@ -13,6 +13,8 @@ process.env.REACT_APP_ACTIVITIES_COLLECTION_ID = 'test-activities-collection'
 process.env.REACT_APP_IDEAS_COLLECTION_ID = 'test-ideas-collection'
 process.env.REACT_APP_AUTOMATIONS_COLLECTION_ID = 'test-automations-collection'
 process.env.REACT_APP_INVITEES_COLLECTION_ID = 'test-invitees-collection'
+process.env.REACT_APP_COLLECTION_ID_IDEAS_TRACKER = 'test-ideas-collection'
+process.env.REACT_APP_COLLECTION_ID_WORKSPACES = 'test-workspaces-collection'
 
 // Mock window.matchMedia
 Object.defineProperty(window, 'matchMedia', {

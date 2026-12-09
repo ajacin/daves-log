@@ -14,6 +14,7 @@ import { More } from "./pages/More";
 import { Settings } from "./pages/Settings";
 import { useUser } from "./lib/context/user";
 import { useSettings } from "./lib/context/settings";
+import { useWorkspaces } from "./lib/context/workspaces";
 import { useEffect } from "react";
 import { ProtectedLayout } from "./components/ProtectedLayout";
 import { UserProvider } from "./lib/context/user";
@@ -54,11 +55,21 @@ function App() {
 function AppRoutes() {
   const { current: user } = useUser();
   const loadPreferences = useSettings((state) => state.loadPreferences);
+  const loadWorkspaces = useWorkspaces((state) => state.init);
 
   // Task colors live in Appwrite account prefs; hydrate them once per login.
   useEffect(() => {
     if (user) loadPreferences();
   }, [user, loadPreferences]);
+
+  // Workspace definitions live in Appwrite; hydrate/reset with the session.
+  useEffect(() => {
+    if (user) {
+      loadWorkspaces(user);
+    } else {
+      useWorkspaces.getState().reset();
+    }
+  }, [user, loadWorkspaces]);
 
   return (
     <IdeasProvider>

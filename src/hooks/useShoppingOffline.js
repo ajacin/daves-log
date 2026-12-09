@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { toast } from 'react-hot-toast'
 import { useIdeas } from '../lib/context/ideas'
 import { useOnlineStatus } from './useOnlineStatus'
+import { SHOPPING_WORKSPACE_ID } from '../lib/constants/workspaces'
+import { effectiveWorkspaceId } from '../lib/workspaces/scope'
 import {
   cacheShoppingFromServer,
   flushShoppingSync,
@@ -87,16 +89,21 @@ export function useShoppingOffline () {
 
   const shoppingItems = isOnline
     ? mergeOnlineAndLocal(ideas.current, cachedItems)
-    : cachedItems
+    : cachedItems.filter(isShoppingTask)
 
   const addItem = useCallback(async (payload) => {
+    const payloadWithWorkspace = {
+      ...payload,
+      workspaceId: SHOPPING_WORKSPACE_ID
+    }
+
     if (isOnline) {
-      const success = await ideas.add(payload, { source: 'shopping-list' })
+      const success = await ideas.add(payloadWithWorkspace, { source: 'shopping-list' })
       if (success) await refreshCache()
       return success
     }
 
-    await offlineAddShoppingItem(payload)
+    await offlineAddShoppingItem(payloadWithWorkspace)
     await refreshCache()
     return true
   }, [ideas, isOnline, refreshCache])
@@ -149,11 +156,19 @@ function isLocalIdCheck (id) {
   return typeof id === 'string' && id.startsWith('local_')
 }
 
+function isShoppingTask (task) {
+  return effectiveWorkspaceId(task) === SHOPPING_WORKSPACE_ID
+}
+
 function mergeOnlineAndLocal (serverTasks, cached) {
-  const shopping = serverTasks.filter((t) => t.tags?.includes('shopping'))
+  const shopping = serverTasks.filter(isShoppingTask)
   const serverIds = new Set(shopping.map((t) => t.$id))
   const pendingLocal = cached.filter(
-    (t) => t._pending && t.$id?.startsWith('local_') && !serverIds.has(t.$id)
+    (t) =>
+      t._pending &&
+      t.$id?.startsWith('local_') &&
+      !serverIds.has(t.$id) &&
+      isShoppingTask(t)
   )
   return [...pendingLocal, ...shopping]
 }

@@ -10,9 +10,13 @@ import {
   putShoppingItems,
   removeSyncOp
 } from './db'
+import { SHOPPING_WORKSPACE_ID } from '../constants/workspaces'
+import { effectiveWorkspaceId } from '../workspaces/scope'
 
 export async function cacheShoppingFromServer (tasks) {
-  const shopping = tasks.filter((t) => t.tags?.includes('shopping'))
+  const shopping = tasks.filter(
+    (task) => effectiveWorkspaceId(task) === SHOPPING_WORKSPACE_ID
+  )
   if (shopping.length === 0) return
   await putShoppingItems(shopping)
 }
@@ -30,6 +34,7 @@ export async function offlineAddShoppingItem (payload) {
   const item = {
     $id: localId,
     ...payload,
+    workspaceId: SHOPPING_WORKSPACE_ID,
     completed: false,
     entryDate: now,
     $createdAt: now,
@@ -37,7 +42,11 @@ export async function offlineAddShoppingItem (payload) {
     _pending: true
   }
   await putShoppingItem(item)
-  await addSyncOp({ op: 'create', localId, payload })
+  await addSyncOp({
+    op: 'create',
+    localId,
+    payload: { ...payload, workspaceId: SHOPPING_WORKSPACE_ID }
+  })
   return item
 }
 
@@ -73,7 +82,8 @@ export async function offlineToggleShoppingItem (id, completed) {
         dueDate: updated.dueDate || null,
         entryDate: updated.entryDate,
         userId: updated.userId,
-        userName: updated.userName
+        userName: updated.userName,
+        workspaceId: updated.workspaceId || SHOPPING_WORKSPACE_ID
       }
     })
   } else {
@@ -113,7 +123,13 @@ export async function flushShoppingSync (ideas) {
   for (const entry of queue) {
     try {
       if (entry.op === 'create') {
-        const success = await ideas.add(entry.payload, { source: 'offline-sync' })
+        const success = await ideas.add(
+          {
+            ...entry.payload,
+            workspaceId: entry.payload?.workspaceId || SHOPPING_WORKSPACE_ID
+          },
+          { source: 'offline-sync' }
+        )
         if (success) {
           if (entry.localId) await deleteShoppingItem(entry.localId)
           await removeSyncOp(entry.id)

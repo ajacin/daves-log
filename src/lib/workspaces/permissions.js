@@ -1,0 +1,96 @@
+import { Permission, Role } from 'appwrite'
+import { WORKSPACE_VISIBILITY } from '../constants/workspaces'
+
+const unique = (values) => Array.from(new Set(values.filter(Boolean)))
+
+function userAccess(userId) {
+  if (!userId || userId === 'system') return []
+  const role = Role.user(userId)
+  return [
+    Permission.read(role),
+    Permission.update(role),
+    Permission.delete(role),
+  ]
+}
+
+function teamAccess(teamId) {
+  if (!teamId) return []
+  const role = Role.team(teamId)
+  return [
+    Permission.read(role),
+    Permission.update(role),
+    Permission.delete(role),
+  ]
+}
+
+function usersAccess() {
+  const role = Role.users()
+  return [
+    Permission.read(role),
+    Permission.update(role),
+    Permission.delete(role),
+  ]
+}
+
+/**
+ * Permissions for a workspace document. Only the owner can modify or delete
+ * it; shared workspaces add team read; household workspaces add user read.
+ */
+export function workspacePermissions({ ownerId, visibility, teamId } = {}) {
+  const permissions = userAccess(ownerId)
+
+  if (visibility === WORKSPACE_VISIBILITY.SHARED && teamId) {
+    permissions.push(Permission.read(Role.team(teamId)))
+  }
+
+  if (visibility === WORKSPACE_VISIBILITY.HOUSEHOLD) {
+    permissions.push(Permission.read(Role.users()))
+  }
+
+  return unique(permissions)
+}
+
+/**
+ * Permissions for a task document, derived from its workspace.
+ *
+ * - private: the owner alone
+ * - shared: the workspace team plus the owner
+ * - household / system: every signed-in user
+ */
+export function taskPermissions(workspace, fallbackOwnerId) {
+  if (!workspace) {
+    return userAccess(fallbackOwnerId)
+  }
+
+  if (workspace.isSystem || workspace.visibility === WORKSPACE_VISIBILITY.HOUSEHOLD) {
+    return usersAccess()
+  }
+
+  if (
+    workspace.visibility === WORKSPACE_VISIBILITY.SHARED &&
+    workspace.teamId
+  ) {
+    return unique([
+      ...teamAccess(workspace.teamId),
+      ...userAccess(workspace.ownerId || fallbackOwnerId),
+    ])
+  }
+
+  return userAccess(workspace.ownerId || fallbackOwnerId)
+}
+
+export function workspaceUsesTeam(workspace) {
+  return (
+    workspace?.visibility === WORKSPACE_VISIBILITY.SHARED &&
+    Boolean(workspace.teamId)
+  )
+}
+
+export function canManageWorkspace(workspace, userId) {
+  return Boolean(
+    workspace &&
+      userId &&
+      !workspace.isSystem &&
+      workspace.ownerId === userId
+  )
+}

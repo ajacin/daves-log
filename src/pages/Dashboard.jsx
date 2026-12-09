@@ -10,6 +10,8 @@ import { useUser } from '../lib/context/user'
 import { useIdeas } from '../lib/context/ideas'
 import { dashboardSections, dashboardSecondaryLinks } from '../lib/navigation'
 import { useMobileNav } from '../lib/hooks/useMobileNav'
+import { SHOPPING_WORKSPACE_ID } from '../lib/constants/workspaces'
+import { effectiveWorkspaceId } from '../lib/workspaces/scope'
 
 export function Dashboard () {
   const { current: user } = useUser()
@@ -38,7 +40,11 @@ export function Dashboard () {
     const today = new Date()
     today.setHours(0, 0, 0, 0)
 
-    const pendingTasks = ideas.current.filter((idea) => !idea.completed)
+    const pendingTasks = ideas.current.filter(
+      (idea) =>
+        !idea.completed &&
+        effectiveWorkspaceId(idea) !== SHOPPING_WORKSPACE_ID
+    )
     const overdueTasks = pendingTasks.filter((idea) => {
       if (!idea.dueDate) return false
       const dueDate = new Date(idea.dueDate)
@@ -50,7 +56,11 @@ export function Dashboard () {
       const dueDay = new Date(dueDate.getFullYear(), dueDate.getMonth(), dueDate.getDate())
       return dueDay.getTime() === today.getTime()
     })
-    const shoppingItems = pendingTasks.filter((idea) => idea.tags?.includes('shopping'))
+    const shoppingItems = ideas.current.filter(
+      (idea) =>
+        !idea.completed &&
+        effectiveWorkspaceId(idea) === SHOPPING_WORKSPACE_ID
+    )
 
     return {
       pendingTasks: pendingTasks.length,

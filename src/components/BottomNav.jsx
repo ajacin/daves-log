@@ -4,15 +4,27 @@ import { FontAwesomeIcon } from '@fortawesome/react-fontawesome'
 import toast from 'react-hot-toast'
 import { bottomNavItems } from '../lib/navigation'
 import { useIdeas } from '../lib/context/ideas'
+import { useWorkspaces } from '../lib/context/workspaces'
 import { useUser } from '../lib/context/user'
 import { AITaskGenerator } from './tasks/AITaskGenerator'
+import { WorkspacePicker } from './workspaces/WorkspacePicker'
 import { normalizeSeverity } from '../lib/utils/taskSyntax'
+import {
+  ALL_WORKSPACES_ID,
+  SHOPPING_WORKSPACE_ID,
+} from '../lib/constants/workspaces'
 
 export function BottomNav () {
   const location = useLocation()
   const ideas = useIdeas()
   const { current: user } = useUser()
+  const activeWorkspaceId = useWorkspaces((state) => state.activeWorkspaceId)
+  const getCreationWorkspaceId = useWorkspaces(
+    (state) => state.getCreationWorkspaceId
+  )
   const [isQuickAddOpen, setIsQuickAddOpen] = useState(false)
+  const [isPickerOpen, setIsPickerOpen] = useState(false)
+  const [quickAddWorkspaceId, setQuickAddWorkspaceId] = useState(null)
 
   // The quick-add button parses into shopping items on the shopping list,
   // and into general tasks everywhere else.
@@ -20,6 +32,22 @@ export function BottomNav () {
     () => (location.pathname.startsWith('/dashboard/shopping') ? 'shopping' : 'tasks'),
     [location.pathname]
   )
+
+  const openQuickAdd = useCallback(() => {
+    if (quickAddMode === 'shopping') {
+      setQuickAddWorkspaceId(SHOPPING_WORKSPACE_ID)
+      setIsQuickAddOpen(true)
+      return
+    }
+
+    if (activeWorkspaceId === ALL_WORKSPACES_ID) {
+      setIsPickerOpen(true)
+      return
+    }
+
+    setQuickAddWorkspaceId(activeWorkspaceId || getCreationWorkspaceId())
+    setIsQuickAddOpen(true)
+  }, [activeWorkspaceId, getCreationWorkspaceId, quickAddMode])
 
   const handleTasksApproved = useCallback(async (tasks) => {
     if (!user) return
@@ -43,7 +71,11 @@ export function BottomNav () {
           tags: finalTags,
           completed: false,
           dueDate: task.dueDate || null,
-          severity: normalizeSeverity(task.severity)
+          severity: normalizeSeverity(task.severity),
+          workspaceId:
+            quickAddMode === 'shopping'
+              ? SHOPPING_WORKSPACE_ID
+              : quickAddWorkspaceId || getCreationWorkspaceId(),
         }, { source: quickAddMode === 'shopping' ? 'shopping-quick-add' : 'ai-generator' })
         if (success) successCount += 1
       } catch (err) {
@@ -57,7 +89,7 @@ export function BottomNav () {
     } else {
       toast.error(`Failed to add ${noun}s`)
     }
-  }, [ideas, user, quickAddMode])
+  }, [ideas, user, quickAddMode, quickAddWorkspaceId, getCreationWorkspaceId])
 
   return (
     <>
@@ -72,7 +104,7 @@ export function BottomNav () {
                 <li key={item.id} className="flex-1">
                   <button
                     type="button"
-                    onClick={() => setIsQuickAddOpen(true)}
+                    onClick={openQuickAdd}
                     className="flex min-h-[52px] w-full flex-col items-center justify-center gap-0.5 px-1 text-td-muted touch-manipulation transition-colors hover:text-td-text"
                     aria-label={`Quick add ${quickAddMode === 'shopping' ? 'shopping items' : 'tasks'} with AI`}
                   >
@@ -111,12 +143,26 @@ export function BottomNav () {
       <div className="relative z-[1100]">
         <AITaskGenerator
           isOpen={isQuickAddOpen}
-          onClose={() => setIsQuickAddOpen(false)}
+          onClose={() => {
+            setIsQuickAddOpen(false)
+            setQuickAddWorkspaceId(null)
+          }}
           onTasksApproved={handleTasksApproved}
           userId={user?.$id}
           mode={quickAddMode}
         />
       </div>
+
+      <WorkspacePicker
+        isOpen={isPickerOpen}
+        onClose={() => setIsPickerOpen(false)}
+        onChoose={(workspaceId) => {
+          setQuickAddWorkspaceId(workspaceId)
+          setIsPickerOpen(false)
+          setIsQuickAddOpen(true)
+        }}
+        title="Add to which workspace?"
+      />
     </>
   )
 }

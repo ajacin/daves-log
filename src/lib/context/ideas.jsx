@@ -2,8 +2,12 @@ import { createContext, useContext, useEffect, useState, useCallback, useRef } f
 import { databases } from "../appwrite";
 import { ID, Query } from "appwrite";
 import { useUser } from "./user";
+import { useWorkspaces } from "./workspaces";
 import { logAction, determineAction, extractRelevantBefore } from "../activityLogger";
 import { normalizeSeverity } from "../utils/taskSyntax";
+import { ALL_WORKSPACES_ID, personalWorkspaceId } from "../constants/workspaces";
+import { effectiveWorkspaceId } from "../workspaces/scope";
+import { taskPermissions } from "../workspaces/permissions";
 
 export const DATABASE_ID = process.env.REACT_APP_DATABASE_ID; // Replace with your database ID
 export const COLLECTION_ID = process.env.REACT_APP_COLLECTION_ID_IDEAS_TRACKER;
@@ -75,45 +79,61 @@ export function IdeasProvider(props) {
       
       const today = new Date();
       today.setHours(0, 0, 0, 0);
-      
-      // Use a large limit to fetch all tasks at once
-      // Instead of filtering by completedAt which might not exist in schema,
-      // fetch all tasks and filter in memory
-      const response = await databases.listDocuments(DATABASE_ID, COLLECTION_ID, [
-        Query.orderDesc("$createdAt"),
-        Query.limit(100),
-      ]);
-      
-      setHasPermission(true);
-      
-      if (response?.documents) {
-        // Client-side filtering for tasks:
-        // 1. All incomplete tasks
-        // 2. Only completed tasks from today
-        const allTasks = response.documents;
-        
-        const filteredTasks = allTasks.filter(task => {
-          // Include all incomplete tasks
-          if (!task.completed) return true;
-          
-          // For completed tasks, check if they were completed today
-          // First check if completedAt exists, if not use $updatedAt as fallback
-          const completionDate = task.completedAt 
-            ? new Date(task.completedAt) 
-            : new Date(task.$updatedAt);
-          
-          return completionDate >= today;
-        });
-        
-        // Sort the filtered tasks by creation date
-        const sortedTasks = filteredTasks.sort(
-          (a, b) => new Date(b.$createdAt) - new Date(a.$createdAt)
+
+      // Appwrite returns only tasks this user is permitted to read, but the
+      // collection can still hold more than one page. Page through it so
+      // workspace scoping and migration see every task (bounded for safety).
+      const PAGE_SIZE = 100;
+      const MAX_TASKS = 5000;
+      let allTasks = [];
+      let cursor = null;
+
+      while (allTasks.length < MAX_TASKS) {
+        const queries = [
+          Query.orderDesc("$createdAt"),
+          Query.limit(PAGE_SIZE),
+        ];
+        if (cursor) queries.push(Query.cursorAfter(cursor));
+
+        const response = await databases.listDocuments(
+          DATABASE_ID,
+          COLLECTION_ID,
+          queries
         );
-        
-        setIdeas(sortedTasks);
-      } else {
-        setIdeas([]);
+        const page = response?.documents || [];
+        allTasks = allTasks.concat(page);
+
+        if (page.length < PAGE_SIZE) break;
+        cursor = page[page.length - 1].$id;
       }
+
+      if (allTasks.length >= MAX_TASKS) {
+        console.warn(
+          `Task fetch hit the ${MAX_TASKS}-document safety cap; older tasks may be omitted.`
+        );
+      }
+
+      setHasPermission(true);
+
+      // Keep incomplete tasks, plus completed tasks completed today. A missing
+      // completedAt must not fall back to $updatedAt: migration and edits bump
+      // $updatedAt and would otherwise resurface old completed tasks.
+      const filteredTasks = allTasks.filter((task) => {
+        if (!task.completed) return true;
+        if (!task.completedAt) return false;
+
+        const completionDate = new Date(task.completedAt);
+        return (
+          !Number.isNaN(completionDate.getTime()) && completionDate >= today
+        );
+      });
+
+      const sortedTasks = filteredTasks.sort(
+        (a, b) => new Date(b.$createdAt) - new Date(a.$createdAt)
+      );
+
+      setIdeas(sortedTasks);
+
     } catch (error) {
       handleError(error);
       setIdeas([]);
@@ -125,9 +145,30 @@ export function IdeasProvider(props) {
   const add = useCallback(async (idea, meta) => {
     if (!hasPermission) return false;
     try {
+      const workspaceState = useWorkspaces.getState();
+      const ownerId = idea.userId || user?.$id;
+      let workspaceId = idea.workspaceId;
+
+      if (!workspaceId || workspaceId === ALL_WORKSPACES_ID) {
+        workspaceId = ownerId
+          ? personalWorkspaceId(ownerId)
+          : workspaceState.getCreationWorkspaceId();
+
+        if (process.env.NODE_ENV !== 'production') {
+          console.warn(
+            'Task created without a concrete workspaceId; using Personal.',
+            idea.title
+          );
+        }
+      }
+
+      const workspace = workspaceState.getWorkspace(workspaceId);
+      const permissions = taskPermissions(workspace, ownerId);
+
       // Ensure tags is an array and completed has a default value
       const ideaWithDefaults = {
         ...idea,
+        workspaceId,
         tags: idea.tags || [],
         completed: idea.completed || false,
         dueDate: idea.dueDate || null,
@@ -140,7 +181,8 @@ export function IdeasProvider(props) {
         DATABASE_ID,
         COLLECTION_ID,
         ID.unique(),
-        ideaWithDefaults
+        ideaWithDefaults,
+        permissions
       );
 
       if (response && response.$id) {
@@ -162,7 +204,7 @@ export function IdeasProvider(props) {
       handleError(error);
       return false;
     }
-  }, [hasPermission, handleError]);
+  }, [hasPermission, handleError, user]);
 
   const remove = useCallback(async (id, meta) => {
     if (!hasPermission) return false;
@@ -193,11 +235,27 @@ export function IdeasProvider(props) {
     if (!hasPermission) return false;
     try {
       const task = ideas.find((i) => i.$id === id);
+
+      let permissions;
+      if (Object.prototype.hasOwnProperty.call(updates, 'workspaceId')) {
+        const workspaceId = updates.workspaceId;
+        if (!workspaceId || workspaceId === ALL_WORKSPACES_ID) return false;
+
+        const workspace = useWorkspaces.getState().getWorkspace(workspaceId);
+        if (!workspace) return false;
+
+        permissions = taskPermissions(
+          workspace,
+          task?.userId || user?.$id
+        );
+      }
+
       const response = await databases.updateDocument(
         DATABASE_ID,
         COLLECTION_ID,
         id,
-        updates
+        updates,
+        permissions
       );
       setIdeas((prev) =>
         prev.map((idea) => (idea.$id === id ? response : idea))
@@ -315,6 +373,7 @@ export function IdeasProvider(props) {
         completed: false,
         recurrence: completedTask.recurrence,
         severity: normalizeSeverity(completedTask.severity),
+        workspaceId: effectiveWorkspaceId(completedTask),
         parentTaskId: completedTask.$id, // Reference to the original task
         subtasks: null // Clear checklist for next occurrence
       };

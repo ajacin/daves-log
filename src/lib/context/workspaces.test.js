@@ -1,0 +1,200 @@
+import { useWorkspaces } from './workspaces'
+import {
+  ALL_WORKSPACES_ID,
+  SYSTEM_WORKSPACES,
+  buildPersonalWorkspace,
+  buildWorkWorkspace,
+} from '../constants/workspaces'
+import { runWorkspaceAdminBatches, callWorkspaceAdmin } from '../api/workspaceAdmin'
+
+jest.mock('../appwrite', () => ({
+  databases: {
+    listDocuments: jest.fn(),
+    createDocument: jest.fn(),
+    getDocument: jest.fn(),
+    updateDocument: jest.fn(),
+  },
+  ID: {
+    unique: jest.fn(() => 'generated-id'),
+  },
+  Query: {
+    orderAsc: jest.fn(() => 'orderAsc'),
+    limit: jest.fn(() => 'limit'),
+    orderDesc: jest.fn(() => 'orderDesc'),
+    cursorAfter: jest.fn(() => 'cursorAfter'),
+  },
+}))
+
+jest.mock('../api/workspaceAdmin', () => ({
+  callWorkspaceAdmin: jest.fn(),
+  runWorkspaceAdminBatches: jest.fn(),
+}))
+
+const user = { $id: 'user-1', name: 'Test User', email: 'test@example.com' }
+const personal = buildPersonalWorkspace(user)
+const work = buildWorkWorkspace(user)
+
+function seedStore (overrides = {}) {
+  useWorkspaces.setState({
+    workspaces: [personal, work],
+    currentUser: user,
+    currentUserId: user.$id,
+    activeWorkspaceId: personal.$id,
+    lastConcreteWorkspaceId: personal.$id,
+    isLoaded: true,
+    isLoading: false,
+    error: null,
+    ...overrides,
+  })
+}
+
+beforeEach(() => {
+  jest.clearAllMocks()
+  window.localStorage.clear()
+  useWorkspaces.getState().reset()
+
+  const { databases, ID } = require('../appwrite')
+  ID.unique.mockReturnValue('generated-id')
+  databases.listDocuments.mockResolvedValue({ documents: [personal, work] })
+  databases.createDocument.mockImplementation(async (db, collection, id, data) => ({
+    $id: id,
+    ...data,
+  }))
+})
+
+describe('workspace store', () => {
+  it('loads readable workspaces and self-heals Personal', async () => {
+    const { databases } = require('../appwrite')
+    databases.listDocuments.mockResolvedValue({ documents: [work] })
+    databases.createDocument.mockImplementation(
+      async (db, collection, id, data) => ({ $id: id, ...data })
+    )
+
+    await useWorkspaces.getState().init(user)
+
+    expect(databases.createDocument).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.any(String),
+      personal.$id,
+      expect.objectContaining({ name: 'Personal', visibility: 'private' }),
+      expect.arrayContaining(['read("user:user-1")'])
+    )
+
+    const state = useWorkspaces.getState()
+    expect(state.currentUserId).toBe('user-1')
+    expect(state.workspaces.some((workspace) => workspace.$id === personal.$id)).toBe(true)
+    expect(state.activeWorkspaceId).toBe(personal.$id)
+  })
+
+  it('falls back to Personal when the stored active workspace is gone', async () => {
+    useWorkspaces.setState({ activeWorkspaceId: 'personal_user-1' })
+    const { databases } = require('../appwrite')
+    databases.listDocuments.mockResolvedValue({ documents: [work] })
+    databases.createDocument.mockResolvedValue(personal)
+
+    await useWorkspaces.getState().init(user)
+
+    expect(useWorkspaces.getState().activeWorkspaceId).toBe(personal.$id)
+  })
+
+  it('validates active workspace selection and remembers the last concrete one', () => {
+    seedStore()
+
+    expect(useWorkspaces.getState().setActiveWorkspace(work.$id)).toBe(true)
+    expect(useWorkspaces.getState().activeWorkspaceId).toBe(work.$id)
+
+    expect(useWorkspaces.getState().setActiveWorkspace(ALL_WORKSPACES_ID)).toBe(true)
+    expect(useWorkspaces.getState().activeWorkspaceId).toBe(ALL_WORKSPACES_ID)
+    expect(useWorkspaces.getState().getCreationWorkspaceId()).toBe(work.$id)
+
+    expect(useWorkspaces.getState().setActiveWorkspace('missing')).toBe(false)
+  })
+
+  it('resolves the system Shopping workspace and rejects managing it', () => {
+    seedStore()
+    expect(useWorkspaces.getState().getWorkspace('shopping')).toBe(
+      SYSTEM_WORKSPACES.shopping
+    )
+    expect(useWorkspaces.getState().setActiveWorkspace('shopping')).toBe(false)
+  })
+
+  it('creates a private workspace with owner permissions', async () => {
+    seedStore()
+    const { databases } = require('../appwrite')
+    databases.createDocument.mockImplementation(
+      async (db, collection, id, data, permissions) => ({
+        $id: id,
+        ...data,
+        permissions,
+      })
+    )
+
+    const result = await useWorkspaces.getState().createWorkspace({
+      name: 'Interview prep',
+      color: '#2563eb',
+    })
+
+    expect(result.ok).toBe(true)
+    expect(databases.createDocument).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.any(String),
+      expect.any(String),
+      expect.objectContaining({
+        name: 'Interview prep',
+        ownerId: 'user-1',
+        visibility: 'private',
+      }),
+      expect.arrayContaining(['read("user:user-1")'])
+    )
+  })
+
+  it('rejects duplicate names for the same owner', async () => {
+    seedStore()
+    const result = await useWorkspaces.getState().createWorkspace({
+      name: ' Personal ',
+      color: '#2563eb',
+    })
+    expect(result.ok).toBe(false)
+  })
+
+  it('does not archive or delete Personal', async () => {
+    seedStore()
+    expect(
+      (await useWorkspaces.getState().archiveWorkspace(personal.$id)).ok
+    ).toBe(false)
+    expect(
+      (await useWorkspaces.getState().deleteWorkspace(personal.$id)).ok
+    ).toBe(false)
+  })
+
+  it('delegates sharing and deletion to the workspace-admin function', async () => {
+    seedStore()
+    runWorkspaceAdminBatches.mockResolvedValue({ done: true })
+    callWorkspaceAdmin.mockResolvedValue({ done: true })
+
+    const share = await useWorkspaces.getState().shareWorkspace(
+      work.$id,
+      'partner@example.com'
+    )
+    expect(share.ok).toBe(true)
+    expect(runWorkspaceAdminBatches).toHaveBeenCalledWith(
+      'share',
+      { workspaceId: work.$id, email: 'partner@example.com' },
+      undefined
+    )
+
+    const remove = await useWorkspaces.getState().unshareWorkspace(work.$id, 'u2')
+    expect(remove.ok).toBe(true)
+    expect(callWorkspaceAdmin).toHaveBeenCalledWith('unshare', {
+      workspaceId: work.$id,
+      userId: 'u2',
+    })
+
+    runWorkspaceAdminBatches.mockResolvedValue({ done: true })
+    const deleted = await useWorkspaces.getState().deleteWorkspace(work.$id, {
+      strategy: 'move',
+      destinationId: personal.$id,
+    })
+    expect(deleted.ok).toBe(true)
+  })
+})

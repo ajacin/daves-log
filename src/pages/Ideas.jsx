@@ -6,7 +6,27 @@ import { AITaskGenerator } from "../components/tasks/AITaskGenerator";
 import { SeverityControl } from "../components/tasks/SeverityControl";
 import { generateTasks } from '../lib/api/aiTaskGen';
 import { useSettings } from "../lib/context/settings";
+import { useWorkspaces } from "../lib/context/workspaces";
 import { PREDEFINED_TAGS } from "../lib/constants/tags";
+import {
+  ALL_WORKSPACES_ID,
+  SHOPPING_WORKSPACE_ID,
+  personalWorkspaceId,
+} from "../lib/constants/workspaces";
+import {
+  effectiveWorkspaceId,
+  filterTasksByWorkspace,
+  getSelectableWorkspaces,
+  getWorkspaceTagPool,
+  isSelectableWorkspaceId,
+} from "../lib/workspaces/scope";
+import { WorkspaceSwitcher } from "../components/workspaces/WorkspaceSwitcher";
+import { WorkspacePicker } from "../components/workspaces/WorkspacePicker";
+import { WorkspaceDialog } from "../components/workspaces/WorkspaceDialog";
+import { WorkspaceManageDialog } from "../components/workspaces/WorkspaceManageDialog";
+import { WorkspaceShareDialog } from "../components/workspaces/WorkspaceShareDialog";
+import { WorkspaceDeleteDialog } from "../components/workspaces/WorkspaceDeleteDialog";
+import { WorkspaceMigrationDialog } from "../components/workspaces/WorkspaceMigrationDialog";
 import {
   DEFAULT_SEVERITY,
   extractTagTokens,
@@ -33,7 +53,7 @@ import {
   faInfoCircle,
   faUpload,
   faWandMagicSparkles,
-  faBriefcase,
+  faFolder,
   faCopy,
   faArrowUp,
   faArrowDown,
@@ -158,7 +178,7 @@ function TaskTag({ tag, onRemove, readOnly = false }) {
 }
 
 // Quick Add Task Component — inline, minimal, TeuxDeux-like
-function QuickAddTask({ onAdd, placeholder = "Add a task…", inputRef: externalInputRef }) {
+function QuickAddTask({ onAdd, placeholder = "Add a task…", inputRef: externalInputRef, suggestedTags = PREDEFINED_TAGS }) {
   const [title, setTitle] = useState("");
   const [isExpanded, setIsExpanded] = useState(false);
   const [description, setDescription] = useState("");
@@ -336,7 +356,7 @@ function QuickAddTask({ onAdd, placeholder = "Add a task…", inputRef: external
                   className="w-full text-td-xs border-b border-td-border bg-transparent py-0.5 outline-none placeholder-td-faint"
                 />
                 <div className="flex flex-wrap gap-1 mt-1">
-                  {PREDEFINED_TAGS.filter(tag => !tags.includes(tag)).slice(0, 6).map((tag) => (
+                  {suggestedTags.filter(tag => !tags.includes(tag)).slice(0, 6).map((tag) => (
                     <button
                       key={tag}
                       type="button"
@@ -474,7 +494,7 @@ function QuickAddTask({ onAdd, placeholder = "Add a task…", inputRef: external
 }
 
 // Task Row Component — flat row, not a card
-function TaskItem({ task, onToggleComplete, onEdit, onDelete, onQuickDateUpdate, onSetDate, onMove, moveTargets = [], onToggleSubtask, isProcessing }) {
+function TaskItem({ task, onToggleComplete, onEdit, onDelete, onQuickDateUpdate, onSetDate, onMove, moveTargets = [], workspaceTargets = [], onMoveToWorkspace, onToggleSubtask, isProcessing }) {
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [menuPosition, setMenuPosition] = useState({ top: 0, left: 0 });
   const [submenu, setSubmenu] = useState(null);
@@ -492,6 +512,13 @@ function TaskItem({ task, onToggleComplete, onEdit, onDelete, onQuickDateUpdate,
       return [];
     }
   }, [task.subtasks]);
+
+  const movableWorkspaces = useMemo(() => {
+    const currentWorkspaceId = effectiveWorkspaceId(task);
+    return workspaceTargets.filter(
+      (workspace) => workspace.$id !== currentWorkspaceId
+    );
+  }, [workspaceTargets, task]);
 
   const hasExpandableContent = Boolean(task.description?.trim()) ||
     parsedSubtasks.length > 0 ||
@@ -906,6 +933,50 @@ function TaskItem({ task, onToggleComplete, onEdit, onDelete, onQuickDateUpdate,
               </>
             )}
 
+            {movableWorkspaces.length > 0 && (
+              <>
+                <button
+                  type="button"
+                  role="menuitem"
+                  aria-expanded={submenu === 'workspace'}
+                  onClick={() => setSubmenu(submenu === 'workspace' ? null : 'workspace')}
+                  className="flex w-full items-center gap-2 px-3 py-2 text-left text-td-sm text-td-text hover:bg-td-hover"
+                >
+                  <FontAwesomeIcon icon={faFolder} className="h-3 w-3 text-td-muted" />
+                  <span className="flex-1">Workspace</span>
+                  <FontAwesomeIcon
+                    icon={faChevronRight}
+                    className={`h-2.5 w-2.5 text-td-faint transition-transform ${submenu === 'workspace' ? 'rotate-90' : ''}`}
+                  />
+                </button>
+                {submenu === 'workspace' && (
+                  <div className="border-t border-td-border py-1">
+                    {movableWorkspaces.map((target) => (
+                      <button
+                        key={target.$id}
+                        type="button"
+                        role="menuitem"
+                        onClick={async () => {
+                          if (onMoveToWorkspace) {
+                            await onMoveToWorkspace(task.$id, target.$id);
+                          }
+                          closeMenu();
+                        }}
+                        className="flex w-full items-center gap-2 px-8 py-2 text-left text-td-sm text-td-text hover:bg-td-hover"
+                      >
+                        <span
+                          className="h-2 w-2 shrink-0 rounded-full"
+                          style={{ backgroundColor: target.color || '#6b7280' }}
+                          aria-hidden
+                        />
+                        <span className="truncate">{target.name}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </>
+            )}
+
             <button
               type="button"
               role="menuitem"
@@ -995,19 +1066,16 @@ function TimelineColumn({
   processingTasks,
   hideMobileHeader = false,
   onTaskDrop,
-  showWorkSection = false,
   hideCompleted = false,
   onToggleHideCompleted,
-  onToggleWorkSection,
   moveTargets = [],
+  suggestedTags = PREDEFINED_TAGS,
   ...taskActions
 }) {
   const [isDragOver, setIsDragOver] = useState(false);
   const [isColumnMenuOpen, setIsColumnMenuOpen] = useState(false);
   const addInputRef = useRef(null);
   const columnMenuRef = useRef(null);
-  const fsTasks = showWorkSection ? tasks.filter(t => t.tags?.includes('fs')) : [];
-  const regularTasks = showWorkSection ? tasks.filter(t => !t.tags?.includes('fs')) : tasks;
 
   useEffect(() => {
     if (!isColumnMenuOpen) return;
@@ -1161,18 +1229,6 @@ function TimelineColumn({
                     <FontAwesomeIcon icon={hideCompleted ? faEye : faEyeSlash} className="h-3 w-3 text-td-muted" />
                     {hideCompleted ? 'Show completed' : 'Hide completed'}
                   </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setIsColumnMenuOpen(false);
-                      onToggleWorkSection?.();
-                    }}
-                    className="flex w-full items-center gap-2 px-3 py-2 text-left text-td-sm text-td-text hover:bg-td-hover"
-                  >
-                    <FontAwesomeIcon icon={faBriefcase} className="h-3 w-3 text-td-muted" />
-                    {showWorkSection ? 'Unpin work tasks' : 'Pin work tasks'}
-                  </button>
                 </div>
               )}
             </div>
@@ -1187,33 +1243,13 @@ function TimelineColumn({
           onAdd={handleAddTask}
           placeholder="Add a task…"
           inputRef={addInputRef}
+          suggestedTags={suggestedTags}
         />
 
         <div className="space-y-2.5 px-3 pb-3 pt-2.5">
-          {/* Pinned Work Section */}
-          {showWorkSection && fsTasks.length > 0 && (
-            <div className="rounded-lg border border-blue-200 bg-blue-50/40 p-2">
-              <div className="px-1 pb-1.5 text-[10px] font-semibold uppercase tracking-wider text-blue-500">
-                Work
-              </div>
-              <div className="space-y-2.5">
-                {fsTasks.map((task) => (
-                  <TaskItem
-                    key={task.$id}
-                    task={task}
-                    isProcessing={processingTasks?.has(task.$id)}
-                    onMove={onTaskDrop}
-                    moveTargets={moveTargets}
-                    {...taskActions}
-                  />
-                ))}
-              </div>
-            </div>
-          )}
-
           {/* Task List */}
           <div className="space-y-2.5">
-            {regularTasks.map((task) => (
+            {tasks.map((task) => (
               <TaskItem
                 key={task.$id}
                 task={task}
@@ -1240,10 +1276,31 @@ export function Ideas() {
   const user = useUser();
   const ideas = useIdeas();
   const navigate = useNavigate();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const isMobileNav = useMobileNav();
+
+  const workspaces = useWorkspaces((state) => state.workspaces);
+  const activeWorkspaceId = useWorkspaces((state) => state.activeWorkspaceId);
+  const setActiveWorkspace = useWorkspaces((state) => state.setActiveWorkspace);
+  const getCreationWorkspaceId = useWorkspaces((state) => state.getCreationWorkspaceId);
+
+  const effectiveActiveWorkspaceId =
+    activeWorkspaceId ||
+    (user.current?.$id
+      ? personalWorkspaceId(user.current.$id)
+      : getCreationWorkspaceId());
+
   // State
   const [isLoading, setIsLoading] = useState(true);
+  const [workspaceDialog, setWorkspaceDialog] = useState(null);
+  const [isManageOpen, setIsManageOpen] = useState(false);
+  const [shareTarget, setShareTarget] = useState(null);
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [isMigrationOpen, setIsMigrationOpen] = useState(false);
+  const [isAddPickerOpen, setIsAddPickerOpen] = useState(false);
+  const addPickerResolverRef = useRef(null);
+  const [bulkWorkspaceId, setBulkWorkspaceId] = useState(null);
+  const [aiWorkspaceId, setAiWorkspaceId] = useState(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [showFilters, setShowFilters] = useState(false);
   const [showTimezoneWarning, setShowTimezoneWarning] = useState(false);
@@ -1252,7 +1309,6 @@ export function Ideas() {
   const [timeFilter, setTimeFilter] = useState(null); // 'today', 'tomorrow', 'overdue', 'week', 'next_week', 'next_month'
   const [userFilter, setUserFilter] = useState(null);
   const [isShoppingList, setIsShoppingList] = useState(false);
-  const [showWorkSection, setShowWorkSection] = useState(false);
   const [commonTag, setCommonTag] = useState("");
   const [viewMode, setViewMode] = useState('timeline'); // 'timeline', 'tags', or 'list'
   const [currentColumnIndex, setCurrentColumnIndex] = useState(0);
@@ -1274,6 +1330,7 @@ export function Ideas() {
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
   const [editingTask, setEditingTask] = useState(null);
   const [editTitle, setEditTitle] = useState("");
+  const [editWorkspaceId, setEditWorkspaceId] = useState("");
   const [editDescription, setEditDescription] = useState("");
   const [editTags, setEditTags] = useState([]);
   const [editDueDate, setEditDueDate] = useState("");
@@ -1298,6 +1355,55 @@ export function Ideas() {
   const initRef = useRef(false);
 
   const activeFilterCount = selectedTags.length + (timeFilter ? 1 : 0) + (userFilter ? 1 : 0);
+
+  // Tasks visible in the current workspace (or all user-facing workspaces).
+  const scopedTasks = useMemo(
+    () =>
+      filterTasksByWorkspace(
+        ideas.current,
+        effectiveActiveWorkspaceId,
+        workspaces
+      ),
+    [ideas, effectiveActiveWorkspaceId, workspaces]
+  );
+
+  const workspaceTagPool = useMemo(
+    () => getWorkspaceTagPool(scopedTasks),
+    [scopedTasks]
+  );
+
+  const workspaceMoveTargets = useMemo(
+    () => getSelectableWorkspaces(workspaces),
+    [workspaces]
+  );
+
+  // In All mode, every add action must choose a destination first. The helper
+  // returns a promise so the inline add form can wait for the choice.
+  const requestAddWorkspace = useCallback(() => {
+    if (effectiveActiveWorkspaceId !== ALL_WORKSPACES_ID) {
+      return Promise.resolve(effectiveActiveWorkspaceId);
+    }
+    return new Promise((resolve) => {
+      addPickerResolverRef.current = resolve;
+      setIsAddPickerOpen(true);
+    });
+  }, [effectiveActiveWorkspaceId]);
+
+  const finishAddPicker = useCallback((workspaceId) => {
+    setIsAddPickerOpen(false);
+    const resolve = addPickerResolverRef.current;
+    addPickerResolverRef.current = null;
+    resolve?.(workspaceId || null);
+  }, []);
+
+  // Hydrate the active workspace from ?workspace=. The store is router-agnostic.
+  useEffect(() => {
+    const param = searchParams.get("workspace");
+    if (!param || param === activeWorkspaceId) return;
+    if (isSelectableWorkspaceId(param, workspaces)) {
+      setActiveWorkspace(param);
+    }
+  }, [searchParams, workspaces, activeWorkspaceId, setActiveWorkspace]);
 
   useEffect(() => {
     if (!user.current) {
@@ -1471,7 +1577,7 @@ export function Ideas() {
 
   // Get unique users for filtering
   const uniqueUsers = useMemo(() => {
-    return ideas.current.reduce((acc, task) => {
+    return scopedTasks.reduce((acc, task) => {
       if (!acc[task.userId]) {
         acc[task.userId] = {
           id: task.userId,
@@ -1480,22 +1586,22 @@ export function Ideas() {
       }
       return acc;
     }, {});
-  }, [ideas, user]);
+  }, [scopedTasks, user]);
 
   // Get available tags
   const availableTags = useMemo(() => {
     const tagSet = new Set();
-    ideas.current.forEach(task => {
+    scopedTasks.forEach(task => {
       if (task.tags) {
         task.tags.forEach(tag => tagSet.add(tag));
       }
     });
     return Array.from(tagSet).sort();
-  }, [ideas]);
+  }, [scopedTasks]);
 
   // Filter and organize tasks
   const filteredTasks = useMemo(() => {
-    let filtered = ideas.current;
+    let filtered = scopedTasks;
 
     // Hide completed if enabled
     if (hideCompleted) {
@@ -1564,7 +1670,7 @@ export function Ideas() {
     }
 
     return filtered;
-  }, [ideas, hideCompleted, userFilter, timeFilter, searchQuery, selectedTags]);
+  }, [scopedTasks, hideCompleted, userFilter, timeFilter, searchQuery, selectedTags]);
 
   // Get date periods
   const dateInfo = useMemo(() => getDateInfo(), [getDateInfo]);
@@ -1572,21 +1678,21 @@ export function Ideas() {
   // Get priority tags for columns (most used tags)
   const priorityTags = useMemo(() => {
     const tagCounts = {};
-    ideas.current.forEach(task => {
+    scopedTasks.forEach(task => {
       if (task.tags) {
         task.tags.forEach(tag => {
           tagCounts[tag] = (tagCounts[tag] || 0) + 1;
         });
       }
     });
-    
+
     // Sort by count and take top tags, exclude 'recurring' as it's system-generated
     return Object.entries(tagCounts)
       .filter(([tag]) => tag !== 'recurring')
       .sort(([, countA], [, countB]) => countB - countA)
       .slice(0, 6) // Show top 6 tags as columns
       .map(([tag]) => tag);
-  }, [ideas]);
+  }, [scopedTasks]);
 
   // Organize tasks by time periods
   const organizedTasks = useMemo(() => {
@@ -1779,8 +1885,19 @@ export function Ideas() {
       dueDate = toLocalDateString(date);
     }
 
+    let workspaceId = effectiveActiveWorkspaceId;
+    if (workspaceId === ALL_WORKSPACES_ID) {
+      workspaceId = await requestAddWorkspace();
+      if (!workspaceId) return false;
+    }
+
+    const workspaceName = workspaces.find(
+      (workspace) => workspace.$id === workspaceId
+    )?.name;
+
     const success = await ideas.add({
       ...taskData,
+      workspaceId,
       dueDate,
       completed: false,
       entryDate: new Date().toISOString(),
@@ -1789,9 +1906,28 @@ export function Ideas() {
     }, { source: 'manual' });
 
     if (success) {
-      toast.success("Task added successfully!");
+      toast.success(
+        workspaceName ? `Task added to ${workspaceName}` : "Task added successfully!"
+      );
     } else {
       toast.error("Failed to add task");
+    }
+
+    return success;
+  };
+
+  const handleMoveToWorkspace = async (taskId, workspaceId) => {
+    const target = workspaces.find((workspace) => workspace.$id === workspaceId);
+    const success = await ideas.update(
+      taskId,
+      { workspaceId },
+      { source: "workspace-change" }
+    );
+
+    if (success) {
+      toast.success(target ? `Moved to ${target.name}` : "Task moved");
+    } else {
+      toast.error("Failed to move task");
     }
 
     return success;
@@ -2006,6 +2142,7 @@ export function Ideas() {
   const handleEditTask = (task) => {
     setEditingTask(task);
     setEditTitle(task.title);
+    setEditWorkspaceId(effectiveWorkspaceId(task));
     setEditDescription(task.description || "");
     setEditTags(task.tags || []);
     setEditDueDate(task.dueDate ? task.dueDate.split('T')[0] : "");
@@ -2033,7 +2170,7 @@ export function Ideas() {
       finalEditDueDate = toLocalDateString(new Date());
     }
 
-    const success = await ideas.update(editingTask.$id, {
+    const updates = {
       title: finalTitle,
       description: editDescription.trim(),
       tags: finalTags,
@@ -2041,7 +2178,14 @@ export function Ideas() {
       recurrence: editRecurrence || null,
       severity: finalSeverity,
       subtasks: editSubtasks.length > 0 ? JSON.stringify(editSubtasks) : null,
-    }, { source: 'edit-modal' });
+    };
+
+    const currentWorkspaceId = effectiveWorkspaceId(editingTask);
+    if (editWorkspaceId && editWorkspaceId !== currentWorkspaceId) {
+      updates.workspaceId = editWorkspaceId;
+    }
+
+    const success = await ideas.update(editingTask.$id, updates, { source: 'edit-modal' });
 
     if (success) {
       toast.success("Task updated successfully!");
@@ -2490,6 +2634,9 @@ export function Ideas() {
           dueDate: task.dueDate || null,
           recurrence: task.recurrence || null,
           severity: normalizeSeverity(task.severity),
+          workspaceId: isShoppingList
+            ? SHOPPING_WORKSPACE_ID
+            : (bulkWorkspaceId || effectiveActiveWorkspaceId),
         }, { source: 'bulk-upload' });
         if (success) successCount++;
       }
@@ -2523,6 +2670,7 @@ export function Ideas() {
           completed: false,
           dueDate: task.dueDate || null,
           severity: normalizeSeverity(task.severity),
+          workspaceId: aiWorkspaceId || effectiveActiveWorkspaceId,
         }, { source: 'ai-generator' });
         if (success) successCount++;
       } catch (err) {
@@ -2685,6 +2833,9 @@ export function Ideas() {
           recurrence: task.recurrence || null,
           severity: normalizeSeverity(task.severity),
           subtasks: task.subtasks ? JSON.stringify(task.subtasks) : null,
+          workspaceId: isShoppingList
+            ? SHOPPING_WORKSPACE_ID
+            : (bulkWorkspaceId || effectiveActiveWorkspaceId),
         }, { source: 'json-upload' });
         if (success) successCount++;
       }
@@ -2795,6 +2946,9 @@ export function Ideas() {
           completed: false,
           dueDate: task.dueDate || null,
           severity: normalizeSeverity(task.severity),
+          workspaceId: isShoppingList
+            ? SHOPPING_WORKSPACE_ID
+            : (bulkWorkspaceId || effectiveActiveWorkspaceId),
         }, { source: 'ai-bulk-upload' });
         if (success) successCount++;
       }
@@ -2896,6 +3050,21 @@ Rules:
     setAiBulkWarnings([]);
     setAiBulkError(null);
     setAiBulkLoading(false);
+    setBulkWorkspaceId(null);
+  };
+
+  const openBulkUpload = async () => {
+    const workspaceId = await requestAddWorkspace();
+    if (!workspaceId) return;
+    setBulkWorkspaceId(workspaceId);
+    setIsBulkUploadOpen(true);
+  };
+
+  const openAIGenerator = async () => {
+    const workspaceId = await requestAddWorkspace();
+    if (!workspaceId) return;
+    setAiWorkspaceId(workspaceId);
+    setIsAIGenOpen(true);
   };
 
   if (isLoading) {
@@ -2924,8 +3093,15 @@ Rules:
       <div className="flex-shrink-0 bg-td-bg border-b border-td-border z-10 lg:sticky lg:top-0 pt-[max(0px,env(safe-area-inset-top))] lg:pt-0">
         <div className="flex flex-col gap-2 py-2 md:py-0 md:flex-row md:items-center md:h-11 md:gap-3 px-3">
           <div className="flex items-center gap-3 w-full min-h-[44px] md:min-h-0 md:w-auto md:contents">
-            <div className={`flex items-baseline gap-1.5 shrink-0 ${isMobileNav ? '' : 'pl-8'}`}>
-              <span className="text-td-base font-medium text-td-text">Tasks</span>
+            <div className={`flex items-center gap-1.5 shrink-0 ${isMobileNav ? '' : 'pl-8'}`}>
+              <WorkspaceSwitcher
+                onNew={() => setWorkspaceDialog({ mode: "create", workspace: null })}
+                onManage={() => setIsManageOpen(true)}
+                onSelect={(workspaceId) => {
+                  setSearchParams({ workspace: workspaceId }, { replace: true });
+                  ideas.init();
+                }}
+              />
               <span className="text-td-xs text-td-faint">{filteredTasks.length}</span>
             </div>
 
@@ -2995,7 +3171,7 @@ Rules:
                 aria-expanded={showMobileTools}
                 aria-haspopup="menu"
                 className={`flex min-h-[44px] min-w-[44px] touch-manipulation items-center justify-center rounded-md text-td-sm ${
-                  showMobileTools || hideCompleted || showWorkSection
+                  showMobileTools || hideCompleted
                     ? 'text-td-text font-medium'
                     : 'text-td-muted hover:text-td-text'
                 }`}
@@ -3031,7 +3207,7 @@ Rules:
                   <button
                     type="button"
                     role="menuitem"
-                    onClick={() => { setIsBulkUploadOpen(true); setShowMobileTools(false); }}
+                    onClick={() => { openBulkUpload(); setShowMobileTools(false); }}
                     className="flex w-full items-center gap-2 px-3 py-2.5 text-left text-td-sm text-td-text hover:bg-td-hover"
                   >
                     <FontAwesomeIcon icon={faUpload} className="h-3.5 w-3.5 text-td-muted" />
@@ -3042,7 +3218,7 @@ Rules:
                     <button
                       type="button"
                       role="menuitem"
-                      onClick={() => { setIsAIGenOpen(true); setShowMobileTools(false); }}
+                      onClick={() => { openAIGenerator(); setShowMobileTools(false); }}
                       className="flex w-full items-center gap-2 px-3 py-2.5 text-left text-td-sm text-td-text hover:bg-td-hover"
                     >
                       <FontAwesomeIcon icon={faWandMagicSparkles} className="h-3.5 w-3.5 text-td-muted" />
@@ -3059,16 +3235,6 @@ Rules:
                     <FontAwesomeIcon icon={hideCompleted ? faEyeSlash : faEye} className="h-3.5 w-3.5 text-td-muted" />
                     {hideCompleted ? 'Show completed' : 'Hide completed'}
                   </button>
-
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => setShowWorkSection(!showWorkSection)}
-                    className="flex w-full items-center gap-2 px-3 py-2.5 text-left text-td-sm text-td-text hover:bg-td-hover"
-                  >
-                    <FontAwesomeIcon icon={faBriefcase} className="h-3.5 w-3.5 text-td-muted" />
-                    {showWorkSection ? 'Unpin work tasks' : 'Pin work tasks'}
-                  </button>
                 </div>
               )}
             </div>
@@ -3078,7 +3244,7 @@ Rules:
           <div className="hidden md:flex items-center gap-2 shrink-0">
             <button
               type="button"
-              onClick={() => setIsBulkUploadOpen(true)}
+              onClick={openBulkUpload}
               className="flex min-h-0 items-center justify-center rounded-md px-3 py-1.5 text-td-sm text-td-muted hover:bg-td-hover hover:text-td-text"
               aria-label="Upload tasks"
             >
@@ -3088,7 +3254,7 @@ Rules:
             {user.current?.labels?.includes('admin') && (
               <button
                 type="button"
-                onClick={() => setIsAIGenOpen(true)}
+                onClick={openAIGenerator}
                 className="flex min-h-0 items-center justify-center rounded-md px-3 py-1.5 text-td-sm text-td-muted hover:bg-td-hover hover:text-td-text"
                 aria-label="AI Generate tasks"
               >
@@ -3150,19 +3316,6 @@ Rules:
               aria-label="Open shopping list"
             >
               <FontAwesomeIcon icon={faShoppingCart} className="h-3.5 w-3.5" />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setShowWorkSection(!showWorkSection)}
-              className={`flex min-h-0 min-w-[2.75rem] items-center justify-center rounded-md px-2 py-1.5 text-td-sm hover:bg-td-hover ${
-                showWorkSection ? 'text-td-text font-medium' : 'text-td-muted hover:text-td-text'
-              }`}
-              title={showWorkSection ? 'Unpin work tasks' : 'Pin work tasks to top'}
-              aria-label={showWorkSection ? 'Unpin work section' : 'Pin work tasks to top'}
-              aria-pressed={showWorkSection}
-            >
-              <FontAwesomeIcon icon={faBriefcase} className="h-3.5 w-3.5" />
             </button>
           </div>
         </div>
@@ -3339,11 +3492,16 @@ Rules:
                           onQuickDateUpdate={handleQuickDateUpdate}
                           onSetDate={handleSetTaskDate}
                           onToggleSubtask={handleToggleSubtask}
-                          showWorkSection={showWorkSection}
                           hideCompleted={hideCompleted}
                           onToggleHideCompleted={() => setHideCompleted(!hideCompleted)}
-                          onToggleWorkSection={() => setShowWorkSection(!showWorkSection)}
                           moveTargets={moveTargets}
+                          workspaceTargets={workspaceMoveTargets}
+                          onMoveToWorkspace={handleMoveToWorkspace}
+                          suggestedTags={
+                            workspaceTagPool.length
+                              ? workspaceTagPool
+                              : PREDEFINED_TAGS
+                          }
                         />
                       );
                     })()}
@@ -3380,11 +3538,16 @@ Rules:
                     onQuickDateUpdate={handleQuickDateUpdate}
                     onSetDate={handleSetTaskDate}
                     onToggleSubtask={handleToggleSubtask}
-                    showWorkSection={showWorkSection}
                     hideCompleted={hideCompleted}
                     onToggleHideCompleted={() => setHideCompleted(!hideCompleted)}
-                    onToggleWorkSection={() => setShowWorkSection(!showWorkSection)}
                     moveTargets={moveTargets}
+                    workspaceTargets={workspaceMoveTargets}
+                    onMoveToWorkspace={handleMoveToWorkspace}
+                    suggestedTags={
+                      workspaceTagPool.length
+                        ? workspaceTagPool
+                        : PREDEFINED_TAGS
+                    }
                   />
                 );
               })}
@@ -3394,91 +3557,52 @@ Rules:
           /* List View */
           <div className="mx-auto max-w-2xl flex-1 min-h-0 overflow-y-auto overscroll-y-contain px-3 py-4">
             <div className="-mx-3 mb-1">
-              <QuickAddTask onAdd={(taskData) => handleAddTask(taskData)} placeholder="Add a task…" />
+              <QuickAddTask
+                onAdd={(taskData) => handleAddTask(taskData)}
+                placeholder="Add a task…"
+                suggestedTags={
+                  workspaceTagPool.length ? workspaceTagPool : PREDEFINED_TAGS
+                }
+              />
             </div>
             <div className="space-y-2.5">
               {filteredTasks.length > 0 ? (
-                <>
-                  {/* Pinned Work section in list view */}
-                  {showWorkSection && (() => {
-                    const pinnedWork = filteredTasks.filter(t => t.tags?.includes('fs') && !t.completed);
-                    if (pinnedWork.length === 0) return null;
-                    const sorted = [...pinnedWork].sort((a, b) => {
+                <div className="space-y-2.5">
+                  {filteredTasks
+                    .slice()
+                    .sort((a, b) => {
+                      if (a.completed !== b.completed) return a.completed ? 1 : -1;
                       if (a.dueDate && b.dueDate) {
                         try {
-                          const aDate = parseDueDateToLocal(a.dueDate);
-                          const bDate = parseDueDateToLocal(b.dueDate);
+                          let aDate, bDate;
+                          aDate = parseDueDateToLocal(a.dueDate);
+                          bDate = parseDueDateToLocal(b.dueDate);
                           if (!aDate || !bDate) return 0;
                           return aDate - bDate;
                         } catch { return 0; }
                       }
                       if (a.dueDate && !b.dueDate) return -1;
                       if (!a.dueDate && b.dueDate) return 1;
-                      return 0;
-                    });
-                    return (
-                      <div className="rounded-lg border border-blue-200 bg-blue-50/40 p-2">
-                        <div className="px-1 pb-1.5 text-[10px] font-semibold uppercase tracking-wider text-blue-500">
-                          Work
-                        </div>
-                        <div className="space-y-2.5">
-                          {sorted.map((task) => (
-                            <TaskItem
-                              key={task.$id}
-                              task={task}
-                              isProcessing={processingTasks.has(task.$id)}
-                              onToggleComplete={handleToggleComplete}
-                              onEdit={handleEditTask}
-                              onDelete={handleDeleteTask}
-                              onQuickDateUpdate={handleQuickDateUpdate}
-                              onSetDate={handleSetTaskDate}
-                              onMove={handleTaskDrop}
-                              moveTargets={moveTargets}
-                              onToggleSubtask={handleToggleSubtask}
-                            />
-                          ))}
-                        </div>
-                      </div>
-                    );
-                  })()}
-                  {/* Regular task list */}
-                  <div className="space-y-2.5">
-                    {(showWorkSection
-                      ? filteredTasks.filter(t => !t.tags?.includes('fs') || t.completed)
-                      : filteredTasks
-                    )
-                      .sort((a, b) => {
-                        if (a.completed !== b.completed) return a.completed ? 1 : -1;
-                        if (a.dueDate && b.dueDate) {
-                          try {
-                            let aDate, bDate;
-                            aDate = parseDueDateToLocal(a.dueDate);
-                            bDate = parseDueDateToLocal(b.dueDate);
-                            if (!aDate || !bDate) return 0;
-                            return aDate - bDate;
-                          } catch { return 0; }
-                        }
-                        if (a.dueDate && !b.dueDate) return -1;
-                        if (!a.dueDate && b.dueDate) return 1;
-                        return new Date(b.entryDate || 0) - new Date(a.entryDate || 0);
-                      })
-                      .map((task) => (
-                        <TaskItem
-                          key={task.$id}
-                          task={task}
-                          isProcessing={processingTasks.has(task.$id)}
-                          onToggleComplete={handleToggleComplete}
-                          onEdit={handleEditTask}
-                          onDelete={handleDeleteTask}
-                          onQuickDateUpdate={handleQuickDateUpdate}
-                          onSetDate={handleSetTaskDate}
-                          onMove={handleTaskDrop}
-                          moveTargets={moveTargets}
-                          onToggleSubtask={handleToggleSubtask}
-                        />
-                      ))}
-                  </div>
-                </>
+                      return new Date(b.entryDate || 0) - new Date(a.entryDate || 0);
+                    })
+                    .map((task) => (
+                      <TaskItem
+                        key={task.$id}
+                        task={task}
+                        isProcessing={processingTasks.has(task.$id)}
+                        onToggleComplete={handleToggleComplete}
+                        onEdit={handleEditTask}
+                        onDelete={handleDeleteTask}
+                        onQuickDateUpdate={handleQuickDateUpdate}
+                        onSetDate={handleSetTaskDate}
+                        onMove={handleTaskDrop}
+                        moveTargets={moveTargets}
+                        workspaceTargets={workspaceMoveTargets}
+                        onMoveToWorkspace={handleMoveToWorkspace}
+                        onToggleSubtask={handleToggleSubtask}
+                      />
+                    ))}
+                </div>
               ) : (
                 <div className="py-12 text-center text-td-faint text-td-sm">
                   No tasks match your filters
@@ -3892,9 +4016,76 @@ Rules:
       {/* AI Task Generator Modal */}
       <AITaskGenerator
         isOpen={isAIGenOpen}
-        onClose={() => setIsAIGenOpen(false)}
+        onClose={() => { setIsAIGenOpen(false); setAiWorkspaceId(null); }}
         onTasksApproved={handleAITasksApproved}
         userId={user.current?.$id}
+      />
+
+      <WorkspacePicker
+        isOpen={isAddPickerOpen}
+        onClose={() => finishAddPicker(null)}
+        onChoose={(workspaceId) => finishAddPicker(workspaceId)}
+        title="Add to which workspace?"
+      />
+
+      <WorkspaceDialog
+        isOpen={Boolean(workspaceDialog)}
+        mode={workspaceDialog?.mode || "create"}
+        workspace={workspaceDialog?.workspace || null}
+        onClose={() => setWorkspaceDialog(null)}
+        onSaved={(workspace) => {
+          if (workspace?.$id && workspaceDialog?.mode === "create") {
+            setSearchParams({ workspace: workspace.$id }, { replace: true });
+          }
+          ideas.init();
+        }}
+      />
+
+      <WorkspaceManageDialog
+        isOpen={isManageOpen}
+        onClose={() => setIsManageOpen(false)}
+        onCreate={() => {
+          setIsManageOpen(false);
+          setWorkspaceDialog({ mode: "create", workspace: null });
+        }}
+        onRename={(workspace) => {
+          setIsManageOpen(false);
+          setWorkspaceDialog({ mode: "rename", workspace });
+        }}
+        onShare={(workspace) => {
+          setIsManageOpen(false);
+          setShareTarget(workspace);
+        }}
+        onDelete={(workspace) => {
+          setIsManageOpen(false);
+          setDeleteTarget(workspace);
+        }}
+        onMigrate={() => {
+          setIsManageOpen(false);
+          setIsMigrationOpen(true);
+        }}
+      />
+
+      <WorkspaceShareDialog
+        isOpen={Boolean(shareTarget)}
+        workspace={shareTarget}
+        onClose={() => setShareTarget(null)}
+      />
+
+      <WorkspaceDeleteDialog
+        isOpen={Boolean(deleteTarget)}
+        workspace={deleteTarget}
+        onClose={() => setDeleteTarget(null)}
+        onDeleted={() => {
+          setDeleteTarget(null);
+          ideas.init();
+        }}
+      />
+
+      <WorkspaceMigrationDialog
+        isOpen={isMigrationOpen}
+        onClose={() => setIsMigrationOpen(false)}
+        onDone={() => ideas.init()}
       />
 
       {/* Edit Task Modal — responsive: bottom sheet on small screens, centered sheet on md+ */}
@@ -4051,6 +4242,24 @@ Rules:
                 {/* Side column: tags & schedule */}
                 <div className="lg:col-span-5 space-y-5 lg:border-l lg:border-td-border lg:pl-8 pt-2 lg:pt-0 border-t border-td-border lg:border-t-0">
                   <div>
+                    <label htmlFor="edit-task-workspace" className="block text-td-header text-td-muted uppercase tracking-wider mb-2">
+                      Workspace
+                    </label>
+                    <select
+                      id="edit-task-workspace"
+                      value={editWorkspaceId}
+                      onChange={(e) => setEditWorkspaceId(e.target.value)}
+                      className="w-full min-h-[44px] rounded-md border border-td-border bg-td-bg px-3 py-2.5 text-td-sm text-td-text shadow-sm focus:outline-none focus:ring-2 focus:ring-td-border-strong focus:border-td-border-strong"
+                    >
+                      {getSelectableWorkspaces(workspaces).map((workspace) => (
+                        <option key={workspace.$id} value={workspace.$id}>
+                          {workspace.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
                     <span className="block text-td-header text-td-muted uppercase tracking-wider mb-2">
                       Tags
                     </span>
@@ -4068,7 +4277,7 @@ Rules:
                       className="w-full min-h-[44px] rounded-md border border-td-border bg-td-bg px-3 py-2.5 text-td-sm text-td-text shadow-sm placeholder:text-td-faint focus:outline-none focus:ring-2 focus:ring-td-border-strong focus:border-td-border-strong"
                     />
                     <div className="flex flex-wrap gap-1.5 mt-2 max-h-24 overflow-y-auto">
-                      {PREDEFINED_TAGS.filter((tag) => !editTags.includes(tag)).slice(0, 12).map((tag) => (
+                      {(workspaceTagPool.length ? workspaceTagPool : PREDEFINED_TAGS).filter((tag) => !editTags.includes(tag)).slice(0, 12).map((tag) => (
                         <button
                           key={tag}
                           type="button"
