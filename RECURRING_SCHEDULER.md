@@ -27,7 +27,7 @@ In the Appwrite console, open the ideas/tasks collection and add:
 
 | Key | Type | Required | Default | Notes |
 | --- | --- | --- | --- | --- |
-| `isSeriesRoot` | Boolean | No | `false` | `true` only on a series' original task |
+| `isSeriesRoot` | Boolean | No | | `true` only on a series' original task; NULL is treated as false |
 | `active` | Boolean | No | `true` | Pause flag for the series |
 | `seriesId` | String (36) | No | | Root task id; set on every member |
 | `scheduledFor` | String (10) | No | | `YYYY-MM-DD` of this occurrence |
