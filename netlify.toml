@@ -2,3 +2,11 @@
   command = "npm run build"
   functions = "netlify/functions"
   publish = "build"
+
+# Bundle shared modules under netlify/lib into each function.
+[functions]
+  node_bundler = "esbuild"
+
+# Generates recurring task occurrences. Runs on published deploys only.
+[functions."recurring-scheduler"]
+  schedule = "@hourly"
