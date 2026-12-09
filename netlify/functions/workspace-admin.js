@@ -77,6 +77,10 @@ async function api(path, { method = "GET", body } = {}) {
       "Content-Type": "application/json",
       "X-Appwrite-Project": PROJECT,
       "X-Appwrite-Key": API_KEY,
+      // Keep the legacy query syntax used by the app's Appwrite SDK.
+      // Without this header the server parses the new TablesDB query format
+      // and rejects queries like limit(1) / isNull("workspaceId").
+      "X-Appwrite-Response-Format": "1.4.0",
     },
     body: body == null ? undefined : JSON.stringify(body),
   });
@@ -112,6 +116,7 @@ async function verifyCaller(event) {
     headers: {
       "X-Appwrite-Project": PROJECT,
       "X-Appwrite-JWT": jwt,
+      "X-Appwrite-Response-Format": "1.4.0",
     },
   });
 
