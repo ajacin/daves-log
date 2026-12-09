@@ -160,15 +160,16 @@ const renderTextWithLinks = (text) => {
 // Tag component
 function TaskTag({ tag, onRemove, readOnly = false }) {
   return (
-    <span className="inline-flex items-center text-td-xs text-td-faint">
-      {tag}
+    <span className="etm-tag-pill">
+      <span>{tag}</span>
       {!readOnly && onRemove && (
         <button
+          type="button"
           onClick={(e) => {
             e.stopPropagation();
             onRemove(tag);
           }}
-          className="ml-1 text-td-faint hover:text-td-text"
+          aria-label={`Remove ${tag}`}
         >
           <FontAwesomeIcon icon={faTimes} className="h-2 w-2" />
         </button>
@@ -1351,6 +1352,45 @@ export function Ideas() {
   // Track recent completions to prevent duplicate notifications
   const recentCompletions = useRef(new Map());
   const mobileToolsRef = useRef(null);
+  const editModalRef = useRef(null);
+  const editTagInputRef = useRef(null);
+
+  // Edit modal: Escape closes, and Tab is trapped between the dialog's controls.
+  useEffect(() => {
+    if (!isEditModalOpen) return undefined;
+
+    const modal = editModalRef.current;
+    modal?.focus();
+
+    const focusableSelector =
+      'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+    const handleKeyDown = (event) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        setIsEditModalOpen(false);
+        return;
+      }
+      if (event.key !== 'Tab' || !modal) return;
+
+      const nodes = Array.from(modal.querySelectorAll(focusableSelector));
+      if (nodes.length === 0) return;
+
+      const first = nodes[0];
+      const last = nodes[nodes.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+
+    document.addEventListener('keydown', handleKeyDown, true);
+    return () => document.removeEventListener('keydown', handleKeyDown, true);
+  }, [isEditModalOpen]);
 
   const initRef = useRef(false);
 
@@ -4091,41 +4131,41 @@ Rules:
       {/* Edit Task Modal — responsive: bottom sheet on small screens, centered sheet on md+ */}
       {isEditModalOpen && editingTask && (
         <div
-          className="fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-4 safe-area-overlay"
+          className="fixed inset-0 z-50 flex items-end justify-center safe-area-overlay sm:items-center sm:p-6"
           role="dialog"
           aria-modal="true"
           aria-labelledby="edit-task-title"
         >
-          <div className="absolute inset-0 bg-black/30 sm:bg-black/20" aria-hidden />
+          <div className="absolute inset-0 bg-black/30 backdrop-blur-[2px] sm:bg-black/25" aria-hidden />
 
           <div
-            className="relative flex flex-col w-full max-h-[min(100dvh,100svh)] sm:max-h-[min(90vh,900px)] bg-td-bg border border-td-border border-b-0 sm:border-b rounded-t-2xl sm:rounded-lg shadow-2xl sm:max-w-lg lg:max-w-3xl lg:w-full overflow-hidden"
+            ref={editModalRef}
+            tabIndex={-1}
+            className="edit-task-modal relative flex max-h-full w-full flex-col overflow-hidden rounded-2xl border border-td-border bg-td-bg outline-none sm:max-h-[min(90vh,900px)] sm:max-w-[820px]"
           >
-            <header className="flex-shrink-0 flex items-center justify-between gap-3 px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-3 sm:px-5 sm:pt-5 sm:pb-4 border-b border-td-border bg-td-bg">
-              <div className="min-w-0">
-                <h3 id="edit-task-title" className="text-td-base sm:text-lg font-semibold text-td-text truncate">
-                  Edit task
-                </h3>
-                <p className="text-td-xs text-td-faint mt-0.5 truncate max-w-[85vw] sm:max-w-none">
-                  {editingTask.title}
-                </p>
-              </div>
+            <header className="flex flex-shrink-0 items-center justify-between gap-4 border-b border-td-border bg-td-bg px-5 py-4 sm:px-6 sm:py-5">
+              <h3
+                id="edit-task-title"
+                className="min-w-0 truncate text-[15px] font-semibold tracking-[-0.01em] text-td-text sm:text-[17px]"
+              >
+                Edit task
+              </h3>
               <button
                 type="button"
                 onClick={() => setIsEditModalOpen(false)}
-                className="flex-shrink-0 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-md text-td-faint hover:text-td-text hover:bg-td-hover transition-colors"
+                className="flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-lg text-td-faint transition-colors hover:bg-td-hover hover:text-td-text sm:h-9 sm:w-9"
                 aria-label="Close"
               >
-                <FontAwesomeIcon icon={faTimes} className="h-4 w-4" />
+                <FontAwesomeIcon icon={faTimes} className="h-3.5 w-3.5" />
               </button>
             </header>
 
-            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 py-4 sm:px-5 sm:py-5">
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8">
+            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+              <div className="grid grid-cols-1 md:grid-cols-12">
                 {/* Main column: title, description, checklist */}
-                <div className="lg:col-span-7 space-y-5">
+                <div className="space-y-6 px-5 py-5 sm:px-6 sm:py-6 md:col-span-7 md:pr-7">
                   <div>
-                    <label htmlFor="edit-task-title-input" className="block text-td-header text-td-muted uppercase tracking-wider mb-2">
+                    <label htmlFor="edit-task-title-input" className="mb-2 block text-td-sm font-medium text-td-muted">
                       Title
                     </label>
                     <input
@@ -4133,13 +4173,13 @@ Rules:
                       type="text"
                       value={editTitle}
                       onChange={(e) => setEditTitle(e.target.value)}
-                      className="w-full min-h-[44px] rounded-md border border-td-border bg-td-bg px-3 py-2.5 text-td-base text-td-text shadow-sm placeholder:text-td-faint focus:outline-none focus:ring-2 focus:ring-td-border-strong focus:border-td-border-strong"
+                      className="etm-control text-[15px] font-medium"
                       autoComplete="off"
                     />
                   </div>
 
                   <div>
-                    <label htmlFor="edit-task-description" className="block text-td-header text-td-muted uppercase tracking-wider mb-2">
+                    <label htmlFor="edit-task-description" className="mb-2 block text-td-sm font-medium text-td-muted">
                       Description
                     </label>
                     <textarea
@@ -4147,21 +4187,21 @@ Rules:
                       value={editDescription}
                       onChange={(e) => setEditDescription(e.target.value)}
                       rows={4}
-                      className="w-full min-h-[120px] sm:min-h-[140px] rounded-md border border-td-border bg-td-bg px-3 py-2.5 text-td-sm text-td-text leading-relaxed shadow-sm placeholder:text-td-faint focus:outline-none focus:ring-2 focus:ring-td-border-strong focus:border-td-border-strong resize-y"
+                      className="etm-control text-td-sm"
                       placeholder="Optional notes, links…"
                     />
                   </div>
 
                   <div>
-                    <span className="block text-td-header text-td-muted uppercase tracking-wider mb-2">
+                    <span className="mb-3 block text-td-base font-semibold tracking-[-0.01em] text-td-text">
                       Checklist
                     </span>
                     {editSubtasks.length > 0 && (
-                      <ul className="space-y-2 mb-3 list-none p-0 m-0">
+                      <ul className="mb-3 list-none space-y-1 p-0 m-0">
                         {editSubtasks.map((item, idx) => (
                           <li
                             key={idx}
-                            className="flex items-center gap-2 sm:gap-3 rounded-md border border-td-border bg-td-bg px-2 py-2 sm:px-3"
+                            className="group flex items-center gap-3 rounded-lg px-2.5 py-2 transition-colors hover:bg-td-hover"
                           >
                             <input
                               type="checkbox"
@@ -4171,13 +4211,13 @@ Rules:
                                 updated[idx] = { ...updated[idx], done: !updated[idx].done };
                                 setEditSubtasks(updated);
                               }}
-                              className="h-4 w-4 sm:h-3.5 sm:w-3.5 accent-current flex-shrink-0 mt-0.5"
+                              className="h-4 w-4 flex-shrink-0 cursor-pointer accent-current"
                               aria-label={`Done: ${item.text}`}
                             />
-                            <span className={`text-td-sm flex-1 min-w-0 break-words ${item.done ? 'line-through text-td-faint' : 'text-td-text'}`}>
+                            <span className={`min-w-0 flex-1 break-words text-td-sm ${item.done ? 'line-through text-td-faint' : 'text-td-text'}`}>
                               {item.text}
                             </span>
-                            <div className="flex items-center gap-0.5 flex-shrink-0">
+                            <div className="flex flex-shrink-0 items-center gap-0.5 opacity-70 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
                               {idx > 0 && (
                                 <button
                                   type="button"
@@ -4186,7 +4226,7 @@ Rules:
                                     [updated[idx - 1], updated[idx]] = [updated[idx], updated[idx - 1]];
                                     setEditSubtasks(updated);
                                   }}
-                                  className="min-w-[40px] min-h-[40px] sm:min-w-[36px] sm:min-h-[36px] flex items-center justify-center rounded-md text-td-faint hover:text-td-text hover:bg-td-hover"
+                                  className="flex h-10 w-10 items-center justify-center rounded-md text-td-faint transition-colors hover:bg-td-border hover:text-td-text sm:h-8 sm:w-8"
                                   aria-label="Move item up"
                                 >
                                   <FontAwesomeIcon icon={faArrowUp} className="h-3 w-3" />
@@ -4200,7 +4240,7 @@ Rules:
                                     [updated[idx], updated[idx + 1]] = [updated[idx + 1], updated[idx]];
                                     setEditSubtasks(updated);
                                   }}
-                                  className="min-w-[40px] min-h-[40px] sm:min-w-[36px] sm:min-h-[36px] flex items-center justify-center rounded-md text-td-faint hover:text-td-text hover:bg-td-hover"
+                                  className="flex h-10 w-10 items-center justify-center rounded-md text-td-faint transition-colors hover:bg-td-border hover:text-td-text sm:h-8 sm:w-8"
                                   aria-label="Move item down"
                                 >
                                   <FontAwesomeIcon icon={faArrowDown} className="h-3 w-3" />
@@ -4209,7 +4249,7 @@ Rules:
                               <button
                                 type="button"
                                 onClick={() => setEditSubtasks(editSubtasks.filter((_, i) => i !== idx))}
-                                className="min-w-[40px] min-h-[40px] sm:min-w-[36px] sm:min-h-[36px] flex items-center justify-center rounded-md text-td-faint hover:text-red-500 hover:bg-td-hover"
+                                className="flex h-10 w-10 items-center justify-center rounded-md text-td-faint transition-colors hover:bg-td-border hover:text-red-500 sm:h-8 sm:w-8"
                                 aria-label={`Remove ${item.text}`}
                               >
                                 <FontAwesomeIcon icon={faTrash} className="h-3 w-3" />
@@ -4234,119 +4274,151 @@ Rules:
                         }
                       }}
                       placeholder="Add item (enter)"
-                      className="w-full min-h-[44px] rounded-md border border-td-border border-dashed bg-td-bg px-3 py-2.5 text-td-sm text-td-text shadow-sm placeholder:text-td-faint focus:outline-none focus:ring-2 focus:ring-td-border-strong focus:border-solid"
+                      aria-label="Add checklist item"
+                      className="etm-control etm-control-dashed mt-3 text-td-sm"
                     />
                   </div>
                 </div>
 
-                {/* Side column: tags & schedule */}
-                <div className="lg:col-span-5 space-y-5 lg:border-l lg:border-td-border lg:pl-8 pt-2 lg:pt-0 border-t border-td-border lg:border-t-0">
+                {/* Side column: properties & schedule */}
+                <aside className="space-y-6 border-t border-td-border px-5 py-5 sm:px-6 sm:py-6 md:col-span-5 md:border-l md:border-t-0 md:pl-7">
                   <div>
-                    <label htmlFor="edit-task-workspace" className="block text-td-header text-td-muted uppercase tracking-wider mb-2">
-                      Workspace
-                    </label>
-                    <select
-                      id="edit-task-workspace"
-                      value={editWorkspaceId}
-                      onChange={(e) => setEditWorkspaceId(e.target.value)}
-                      className="w-full min-h-[44px] rounded-md border border-td-border bg-td-bg px-3 py-2.5 text-td-sm text-td-text shadow-sm focus:outline-none focus:ring-2 focus:ring-td-border-strong focus:border-td-border-strong"
-                    >
-                      {getSelectableWorkspaces(workspaces).map((workspace) => (
-                        <option key={workspace.$id} value={workspace.$id}>
-                          {workspace.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div>
-                    <span className="block text-td-header text-td-muted uppercase tracking-wider mb-2">
-                      Tags
+                    <span className="mb-3 block text-td-base font-semibold tracking-[-0.01em] text-td-text">
+                      Properties
                     </span>
-                    <div className="flex flex-wrap gap-2 mb-3">
-                      {editTags.map((tag) => (
-                        <TaskTag key={tag} tag={tag} onRemove={(t) => setEditTags(editTags.filter(x => x !== t))} />
-                      ))}
-                    </div>
-                    <input
-                      type="text"
-                      value={editCustomTagInput}
-                      onChange={(e) => setEditCustomTagInput(e.target.value)}
-                      onKeyDown={(e) => handleCustomTagAdd(e, true)}
-                      placeholder="Type tag, press Enter"
-                      className="w-full min-h-[44px] rounded-md border border-td-border bg-td-bg px-3 py-2.5 text-td-sm text-td-text shadow-sm placeholder:text-td-faint focus:outline-none focus:ring-2 focus:ring-td-border-strong focus:border-td-border-strong"
-                    />
-                    <div className="flex flex-wrap gap-1.5 mt-2 max-h-24 overflow-y-auto">
-                      {(workspaceTagPool.length ? workspaceTagPool : PREDEFINED_TAGS).filter((tag) => !editTags.includes(tag)).slice(0, 12).map((tag) => (
-                        <button
-                          key={tag}
-                          type="button"
-                          onClick={() => {
-                            if (!editTags.includes(tag)) setEditTags([...editTags, tag]);
-                          }}
-                          className="text-td-xs px-2 py-1 rounded-md border border-td-border text-td-muted hover:text-td-text hover:bg-td-hover transition-colors"
-                        >
-                          {tag}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div>
-                    <span className="block text-td-header text-td-muted uppercase tracking-wider mb-3">
-                      Schedule
-                    </span>
-                    <div className="space-y-4">
+                    <div className="space-y-5">
                       <div>
-                        <label htmlFor="edit-task-due" className="block text-td-xs text-td-muted mb-1.5">
-                          Due date
-                        </label>
-                        <input
-                          id="edit-task-due"
-                          type="date"
-                          value={editDueDate}
-                          onChange={(e) => setEditDueDate(e.target.value)}
-                          className="w-full min-h-[44px] rounded-md border border-td-border bg-td-bg px-3 py-2 text-td-sm text-td-text shadow-sm focus:outline-none focus:ring-2 focus:ring-td-border-strong focus:border-td-border-strong"
-                        />
-                      </div>
-                      <div>
-                        <label htmlFor="edit-task-repeat" className="block text-td-xs text-td-muted mb-1.5">
-                          Repeat
+                        <label htmlFor="edit-task-workspace" className="mb-2 block text-td-sm font-medium text-td-muted">
+                          Workspace
                         </label>
                         <select
-                          id="edit-task-repeat"
-                          value={editRecurrence}
-                          onChange={(e) => setEditRecurrence(e.target.value)}
-                          className="w-full min-h-[44px] rounded-md border border-td-border bg-td-bg px-3 py-2.5 text-td-sm text-td-text shadow-sm focus:outline-none focus:ring-2 focus:ring-td-border-strong focus:border-td-border-strong"
+                          id="edit-task-workspace"
+                          value={editWorkspaceId}
+                          onChange={(e) => setEditWorkspaceId(e.target.value)}
+                          className="etm-control text-td-sm"
                         >
-                          <option value="">No repeat</option>
-                          <option value="daily">Daily</option>
-                          <option value="weekly">Weekly</option>
-                          <option value="biweekly">Bi-weekly</option>
-                          <option value="monthly">Monthly</option>
-                          <option value="quarterly">Quarterly</option>
-                          <option value="yearly">Yearly</option>
+                          {getSelectableWorkspaces(workspaces).map((workspace) => (
+                            <option key={workspace.$id} value={workspace.$id}>
+                              {workspace.name}
+                            </option>
+                          ))}
                         </select>
-                        {editRecurrence && !editDueDate && (
-                          <p className="text-td-xs text-td-muted mt-2">Recurring task starts today</p>
-                        )}
                       </div>
-                      <SeverityControl
-                        value={editSeverity}
-                        onChange={setEditSeverity}
-                        hint
-                      />
+
+                      <div>
+                        <label htmlFor="edit-task-tag-input" className="mb-2 block text-td-sm font-medium text-td-muted">
+                          Tags
+                        </label>
+                        <div
+                          className="etm-tag-field"
+                          onClick={() => editTagInputRef.current?.focus()}
+                        >
+                          {editTags.map((tag) => (
+                            <TaskTag key={tag} tag={tag} onRemove={(t) => setEditTags(editTags.filter(x => x !== t))} />
+                          ))}
+                          <input
+                            ref={editTagInputRef}
+                            id="edit-task-tag-input"
+                            type="text"
+                            value={editCustomTagInput}
+                            onChange={(e) => setEditCustomTagInput(e.target.value)}
+                            onKeyDown={(e) => handleCustomTagAdd(e, true)}
+                            placeholder="Type tag, press Enter"
+                            className="text-td-xs text-td-text placeholder:text-td-faint"
+                          />
+                        </div>
+                        <div className="etm-tag-suggestions mt-2 flex max-h-[120px] flex-wrap gap-1.5 overflow-y-auto">
+                          {(workspaceTagPool.length ? workspaceTagPool : PREDEFINED_TAGS).filter((tag) => !editTags.includes(tag)).slice(0, 12).map((tag) => (
+                            <button
+                              key={tag}
+                              type="button"
+                              onClick={() => {
+                                if (!editTags.includes(tag)) setEditTags([...editTags, tag]);
+                              }}
+                              className="rounded-[6px] border border-td-border px-2.5 py-1 text-td-xs text-td-muted transition-colors hover:bg-td-hover hover:text-td-text"
+                            >
+                              {tag}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
                     </div>
                   </div>
-                </div>
+
+                  <div>
+                    <span className="mb-3 block text-td-base font-semibold tracking-[-0.01em] text-td-text">
+                      Schedule
+                    </span>
+                    <div className="space-y-5">
+                      <div>
+                        <label htmlFor="edit-task-due" className="mb-2 block text-td-sm font-medium text-td-muted">
+                          Due date
+                        </label>
+                        <div className="relative">
+                          <FontAwesomeIcon
+                            icon={faCalendarAlt}
+                            className="pointer-events-none absolute left-3 top-1/2 h-3 w-3 -translate-y-1/2 text-td-faint"
+                          />
+                          <input
+                            id="edit-task-due"
+                            type="date"
+                            value={editDueDate}
+                            onChange={(e) => setEditDueDate(e.target.value)}
+                            className="etm-control etm-control-icon text-td-sm"
+                          />
+                        </div>
+                      </div>
+                      <div>
+                        <label htmlFor="edit-task-repeat" className="mb-2 block text-td-sm font-medium text-td-muted">
+                          Repeat
+                        </label>
+                        <div className="relative">
+                          <FontAwesomeIcon
+                            icon={faSync}
+                            className="pointer-events-none absolute left-3 top-1/2 h-3 w-3 -translate-y-1/2 text-td-faint"
+                          />
+                          <select
+                            id="edit-task-repeat"
+                            value={editRecurrence}
+                            onChange={(e) => setEditRecurrence(e.target.value)}
+                            className="etm-control etm-control-icon text-td-sm"
+                          >
+                            <option value="">No repeat</option>
+                            <option value="daily">Daily</option>
+                            <option value="weekly">Weekly</option>
+                            <option value="biweekly">Bi-weekly</option>
+                            <option value="monthly">Monthly</option>
+                            <option value="quarterly">Quarterly</option>
+                            <option value="yearly">Yearly</option>
+                          </select>
+                        </div>
+                        {editRecurrence && !editDueDate && (
+                          <p className="mt-2 text-td-xs text-td-muted">Recurring task starts today</p>
+                        )}
+                      </div>
+                      <div>
+                        <span className="mb-2 block text-td-sm font-medium text-td-muted">
+                          Severity
+                        </span>
+                        <SeverityControl
+                          value={editSeverity}
+                          onChange={setEditSeverity}
+                          label={null}
+                          hint
+                          className="etm-severity"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                </aside>
               </div>
             </div>
 
-            <footer className="flex-shrink-0 flex flex-col-reverse sm:flex-row gap-2 sm:gap-3 px-4 py-3 sm:px-5 sm:py-4 border-t border-td-border bg-td-bg pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+            <footer className="flex flex-shrink-0 items-center justify-end gap-2 border-t border-td-border bg-td-bg px-5 py-3.5 pb-[max(0.875rem,env(safe-area-inset-bottom))] sm:px-6 sm:py-4">
               <button
                 type="button"
                 onClick={() => setIsEditModalOpen(false)}
-                className="w-full sm:flex-1 min-h-[48px] rounded-md border border-td-border text-td-muted text-td-sm font-medium hover:bg-td-hover transition-colors"
+                className="h-11 rounded-lg px-4 text-td-sm font-medium text-td-muted transition-colors hover:bg-td-hover hover:text-td-text sm:h-10"
               >
                 Cancel
               </button>
@@ -4354,7 +4426,7 @@ Rules:
                 type="button"
                 onClick={handleSaveEdit}
                 disabled={!editTitle.trim()}
-                className="w-full sm:flex-1 min-h-[48px] rounded-md border border-td-text bg-td-text text-white text-td-sm font-medium hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed transition-opacity"
+                className="h-11 rounded-lg border border-td-text bg-td-text px-4 text-td-sm font-medium text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40 sm:h-10"
               >
                 Save changes
               </button>

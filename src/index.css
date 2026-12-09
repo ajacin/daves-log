@@ -159,3 +159,198 @@
 .quick-add-box:focus-within {
   box-shadow: 0 0 0 2px rgba(222, 222, 222, 0.55) !important;
 }
+
+/* ── Edit task modal ──────────────────────────────────────────────
+   Scoped polish for the task editor: one elevation, one control height,
+   one radius, and one focus treatment shared by every field. */
+.edit-task-modal {
+  box-shadow:
+    0 24px 64px -16px rgba(15, 23, 42, 0.22),
+    0 4px 16px rgba(15, 23, 42, 0.06) !important;
+}
+
+.edit-task-modal :is(input, textarea, select, button, [role='radio']):focus-visible {
+  outline: 2px solid var(--td-text);
+  outline-offset: 2px;
+}
+
+/* Shared control shell — 44px touch height on small screens, 40px from sm up. */
+.edit-task-modal .etm-control {
+  width: 100%;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--td-border);
+  border-radius: 8px;
+  background: var(--td-bg);
+  color: var(--td-text);
+  transition: border-color 150ms ease, box-shadow 150ms ease, background-color 150ms ease;
+}
+
+@media (min-width: 640px) {
+  .edit-task-modal .etm-control {
+    min-height: 40px;
+  }
+}
+
+.edit-task-modal .etm-control::placeholder {
+  color: var(--td-faint);
+}
+
+.edit-task-modal .etm-control:hover {
+  border-color: var(--td-border-strong);
+}
+
+.edit-task-modal .etm-control:focus {
+  border-color: var(--td-border-strong) !important;
+  box-shadow: 0 0 0 3px rgba(17, 17, 17, 0.08) !important;
+}
+
+.edit-task-modal textarea.etm-control {
+  min-height: 120px;
+  padding: 12px;
+  line-height: 1.5;
+  resize: vertical;
+}
+
+.edit-task-modal select.etm-control {
+  appearance: none;
+  padding-right: 36px;
+  cursor: pointer;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M3 4.5L6 7.5L9 4.5' stroke='%239a9a9a' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 12px center;
+  background-size: 12px 12px;
+}
+
+.edit-task-modal .etm-control-icon {
+  padding-left: 36px;
+}
+
+.edit-task-modal .etm-control-dashed {
+  border-style: dashed;
+}
+
+.edit-task-modal .etm-control-dashed:focus {
+  border-style: solid;
+}
+
+/* Tags: pills and input share one bordered field. */
+.edit-task-modal .etm-tag-field {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 6px 8px;
+  border: 1px solid var(--td-border);
+  border-radius: 8px;
+  background: var(--td-bg);
+  cursor: text;
+  transition: border-color 150ms ease, box-shadow 150ms ease;
+}
+
+@media (min-width: 640px) {
+  .edit-task-modal .etm-tag-field {
+    min-height: 40px;
+  }
+}
+
+.edit-task-modal .etm-tag-field:hover {
+  border-color: var(--td-border-strong);
+}
+
+.edit-task-modal .etm-tag-field:focus-within {
+  border-color: var(--td-border-strong);
+  box-shadow: 0 0 0 3px rgba(17, 17, 17, 0.08);
+}
+
+.edit-task-modal .etm-tag-field input {
+  flex: 1 1 90px;
+  min-width: 90px;
+  min-height: 28px;
+  padding: 0 2px;
+  border: 0 !important;
+  background: transparent;
+  color: var(--td-text);
+}
+
+.edit-task-modal .etm-tag-field input:focus,
+.edit-task-modal .etm-tag-field input:focus-visible {
+  outline: none;
+  box-shadow: none !important;
+  border-color: transparent !important;
+}
+
+.edit-task-modal .etm-tag-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 2px 4px 2px 8px;
+  border: 1px solid var(--td-border);
+  border-radius: 6px;
+  background: var(--td-hover);
+  color: var(--td-text);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.edit-task-modal .etm-tag-pill > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.edit-task-modal .etm-tag-pill button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  color: var(--td-faint);
+  transition: color 150ms ease, background-color 150ms ease;
+}
+
+.edit-task-modal .etm-tag-pill button:hover {
+  color: var(--td-text);
+  background: var(--td-border);
+}
+
+.edit-task-modal .etm-tag-suggestions {
+  scrollbar-width: thin;
+  scrollbar-color: var(--td-border-strong) transparent;
+}
+
+/* Severity segmented control. */
+.edit-task-modal .etm-severity [role='radiogroup'] {
+  display: flex;
+  width: 100%;
+  overflow: hidden;
+  border: 1px solid var(--td-border);
+  border-radius: 8px;
+}
+
+.edit-task-modal .etm-severity [role='radio'] {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 44px;
+  padding: 0;
+  border-left: 1px solid var(--td-border);
+  font-size: 12px;
+  transition: background-color 150ms ease, color 150ms ease;
+}
+
+@media (min-width: 640px) {
+  .edit-task-modal .etm-severity [role='radio'] {
+    height: 40px;
+  }
+}
+
+.edit-task-modal .etm-severity [role='radio']:first-child {
+  border-left: 0;
+}
+
+.edit-task-modal .etm-severity p {
+  margin-top: 6px;
+}
