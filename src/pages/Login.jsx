@@ -23,30 +23,15 @@ export function Login() {
   };
 
   return (
-    <div className="auth-page flex min-h-screen flex-col bg-td-bg text-td-text">
-      <main className="flex flex-1 items-center justify-center px-5 py-12">
-        <div className="w-full max-w-[360px]">
-          {/* Wordmark */}
-          <div className="mb-12 flex items-center gap-2.5">
-            <div className="flex h-8 w-8 items-center justify-center rounded-md bg-td-text">
-              <svg
-                className="h-4 w-4 text-white"
-                viewBox="0 0 24 24"
-                fill="currentColor"
-                aria-hidden="true"
-              >
-                <path d="M13 2 4.5 13.5H11l-1 8.5L18.5 10.5H12l1-8.5Z" />
-              </svg>
-            </div>
-            <span className="text-td-sm font-medium tracking-tight">
-              4292 Falcons
-            </span>
-          </div>
-
+    <div className="auth-page bg-td-bg text-td-text">
+      <main className="flex min-h-dvh items-center justify-center px-5 py-10 sm:px-6 sm:py-16">
+        <div className="w-full max-w-[400px]">
           {/* Heading */}
           <div className="mb-8">
-            <h1 className="text-2xl font-semibold tracking-tight">Welcome back</h1>
-            <p className="mt-1.5 text-td-sm text-td-muted">
+            <h1 className="text-[28px] font-semibold leading-tight tracking-tight">
+              Welcome back
+            </h1>
+            <p className="mt-2 text-sm text-td-muted">
               Sign in to continue to your workspace.
             </p>
           </div>
@@ -55,7 +40,7 @@ export function Login() {
             <div>
               <label
                 htmlFor="email"
-                className="mb-1.5 block text-td-xs font-medium text-td-muted"
+                className="mb-2 block text-sm font-medium text-td-muted"
               >
                 Email
               </label>
@@ -63,11 +48,16 @@ export function Login() {
                 id="email"
                 name="email"
                 type="email"
+                inputMode="email"
                 autoComplete="email"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck="false"
+                enterKeyHint="next"
                 required
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                className="block w-full rounded-md border border-td-border bg-td-bg px-3 py-2.5 text-td-base text-td-text placeholder:text-td-faint transition-colors hover:border-td-border-strong disabled:opacity-60"
+                className="block min-h-[48px] w-full rounded-md border border-td-border bg-td-bg px-3.5 py-3 text-base text-td-text placeholder:text-td-faint transition-colors hover:border-td-border-strong disabled:opacity-60 sm:min-h-[44px] sm:px-3 sm:py-2.5"
                 placeholder="you@example.com"
                 disabled={isLoading}
               />
@@ -76,7 +66,7 @@ export function Login() {
             <div>
               <label
                 htmlFor="password"
-                className="mb-1.5 block text-td-xs font-medium text-td-muted"
+                className="mb-2 block text-sm font-medium text-td-muted"
               >
                 Password
               </label>
@@ -85,10 +75,11 @@ export function Login() {
                 name="password"
                 type="password"
                 autoComplete="current-password"
+                enterKeyHint="go"
                 required
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                className="block w-full rounded-md border border-td-border bg-td-bg px-3 py-2.5 text-td-base text-td-text placeholder:text-td-faint transition-colors hover:border-td-border-strong disabled:opacity-60"
+                className="block min-h-[48px] w-full rounded-md border border-td-border bg-td-bg px-3.5 py-3 text-base text-td-text placeholder:text-td-faint transition-colors hover:border-td-border-strong disabled:opacity-60 sm:min-h-[44px] sm:px-3 sm:py-2.5"
                 placeholder="Enter your password"
                 disabled={isLoading}
               />
@@ -98,7 +89,7 @@ export function Login() {
               type="submit"
               disabled={isLoading}
               aria-busy={isLoading}
-              className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-md bg-td-text px-3 text-td-sm font-medium text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
+              className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-md bg-td-text px-3 text-base font-medium text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40 sm:min-h-[44px]"
             >
               {isLoading ? (
                 <>
@@ -114,21 +105,14 @@ export function Login() {
             </button>
           </form>
 
-          <p className="mt-6 text-td-sm text-td-muted">
-            New here?{" "}
-            <Link
-              to="/register"
-              className="font-medium text-td-text underline decoration-td-border-strong underline-offset-[3px] transition-colors hover:decoration-td-text"
-            >
-              Create an account
-            </Link>
-          </p>
+          <Link
+            to="/register"
+            className="mt-3 flex min-h-[48px] w-full items-center justify-center rounded-md border border-td-border bg-td-bg px-3 text-base font-medium text-td-text transition-colors hover:border-td-border-strong hover:bg-td-hover sm:min-h-[44px]"
+          >
+            Create an account
+          </Link>
         </div>
       </main>
-
-      <footer className="pb-[max(1.5rem,env(safe-area-inset-bottom))] text-center text-td-xs text-td-faint">
-        4292 Falcons
-      </footer>
     </div>
   );
 }
