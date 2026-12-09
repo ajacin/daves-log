@@ -35,6 +35,11 @@ const HOUSEHOLD_ID = "household";
 const VIS = { PRIVATE: "private", SHARED: "shared", HOUSEHOLD: "household" };
 const STRATEGIES = new Set(["by-creator", "household"]);
 
+const {
+  taskPermissions,
+  workspacePermissions,
+} = require("../lib/appwrite");
+
 // ─── HTTP helpers ────────────────────────────────────────────
 
 function corsHeaders(event) {
@@ -196,51 +201,6 @@ async function lockCollection(collectionId) {
       permissions: ['create("users")'],
     },
   });
-}
-
-// ─── Permission strings ──────────────────────────────────────
-
-const unique = (values) => Array.from(new Set(values.filter(Boolean)));
-
-function userAccess(userId) {
-  if (!userId || userId === "system") return [];
-  const role = `user:${userId}`;
-  return [`read("${role}")`, `update("${role}")`, `delete("${role}")`];
-}
-
-function teamAccess(teamId) {
-  if (!teamId) return [];
-  const role = `team:${teamId}`;
-  return [`read("${role}")`, `update("${role}")`, `delete("${role}")`];
-}
-
-function usersAccess() {
-  return ['read("users")', 'update("users")', 'delete("users")'];
-}
-
-function workspacePermissions({ ownerId, visibility, teamId }) {
-  const permissions = userAccess(ownerId);
-  if (visibility === VIS.SHARED && teamId) {
-    permissions.push(`read("team:${teamId}")`);
-  }
-  if (visibility === VIS.HOUSEHOLD) {
-    permissions.push('read("users")');
-  }
-  return unique(permissions);
-}
-
-function taskPermissions(workspace, fallbackOwnerId) {
-  if (!workspace) return userAccess(fallbackOwnerId);
-  if (workspace.isSystem || workspace.visibility === VIS.HOUSEHOLD) {
-    return usersAccess();
-  }
-  if (workspace.visibility === VIS.SHARED && workspace.teamId) {
-    return unique([
-      ...teamAccess(workspace.teamId),
-      ...userAccess(workspace.ownerId || fallbackOwnerId),
-    ]);
-  }
-  return userAccess(workspace.ownerId || fallbackOwnerId);
 }
 
 // ─── Workspace data helpers ──────────────────────────────────

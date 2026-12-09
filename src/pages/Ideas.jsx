@@ -79,6 +79,11 @@ import React from "react";
 import confetti from 'canvas-confetti';
 import { useMobileNav } from '../lib/hooks/useMobileNav';
 
+// When enabled, a Netlify scheduled function owns recurring occurrences, so
+// completion no longer predicts/creates the next one on the client.
+const RECURRING_SCHEDULER_ENABLED =
+  process.env.REACT_APP_RECURRING_SCHEDULER === 'true';
+
 // Toast configuration to prevent duplicate notifications
 const toastConfig = {
   success: {
@@ -2110,6 +2115,10 @@ export function Ideas() {
               };
               const nextTime = recurrenceMap[task.recurrence] || `next ${task.recurrence}`;
               message = `🔄 Task completed! Next occurrence: ${nextTime}`;
+            }
+
+            if (RECURRING_SCHEDULER_ENABLED) {
+              message = "🔄 Task completed! The next occurrence will be scheduled automatically.";
             }
           }
           
