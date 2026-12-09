@@ -3154,7 +3154,7 @@ Rules:
       <div className="flex-shrink-0 bg-td-bg border-b border-td-border z-10 lg:sticky lg:top-0 pt-[max(0px,env(safe-area-inset-top))] lg:pt-0">
         <div className="flex flex-col gap-2 py-2 md:py-0 md:flex-row md:items-center md:h-11 md:gap-3 px-3">
           <div className="flex items-center gap-3 w-full min-h-[44px] md:min-h-0 md:w-auto md:contents">
-            <div className={`flex items-center gap-1.5 shrink-0 ${isMobileNav ? '' : 'pl-8'}`}>
+            <div className={`flex items-center gap-2 shrink-0 ${isMobileNav ? '' : 'pl-10'}`}>
               <WorkspaceSwitcher
                 onNew={() => setWorkspaceDialog({ mode: "create", workspace: null })}
                 onManage={() => setIsManageOpen(true)}
@@ -3163,7 +3163,15 @@ Rules:
                   ideas.init();
                 }}
               />
-              <span className="text-td-xs text-td-faint">{filteredTasks.length}</span>
+              <span
+                className="shrink-0 text-td-xs tabular-nums text-td-faint"
+                aria-label={`${filteredTasks.length} ${filteredTasks.length === 1 ? 'task' : 'tasks'}`}
+              >
+                {filteredTasks.length}
+                <span className="hidden sm:inline">
+                  {filteredTasks.length === 1 ? ' task' : ' tasks'}
+                </span>
+              </span>
             </div>
 
             <div className="flex-1 min-w-0 md:flex-1 md:max-w-md md:mx-auto">

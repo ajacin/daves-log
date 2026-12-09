@@ -124,7 +124,8 @@ export function WorkspaceSwitcher({ onNew, onManage, onSelect, className = '' })
         aria-haspopup="menu"
         aria-expanded={isOpen}
         aria-label={`Switch workspace, currently ${triggerLabel}`}
-        className={`flex min-h-[44px] min-w-0 max-w-[180px] items-center gap-1.5 rounded-md px-1.5 py-1 text-td-sm text-td-text hover:bg-td-hover md:min-h-[32px] ${className}`}
+        title={`Switch workspace, currently ${triggerLabel}`}
+        className={`flex min-h-[44px] min-w-0 max-w-[220px] items-center gap-2 rounded-lg bg-td-hover px-2.5 py-1.5 text-td-sm text-td-text transition-colors hover:bg-td-border/60 md:min-h-[32px] md:py-1 ${className}`}
       >
         {isAll ? (
           <FontAwesomeIcon
@@ -138,10 +139,12 @@ export function WorkspaceSwitcher({ onNew, onManage, onSelect, className = '' })
             aria-hidden
           />
         )}
-        <span className="truncate font-medium">{triggerLabel}</span>
+        <span className="truncate font-medium tracking-[-0.01em]">{triggerLabel}</span>
         <FontAwesomeIcon
           icon={faChevronDown}
-          className="h-2.5 w-2.5 shrink-0 text-td-faint"
+          className={`h-3 w-3 shrink-0 text-td-faint transition-transform ${
+            isOpen ? 'rotate-180' : ''
+          }`}
         />
       </button>
 
