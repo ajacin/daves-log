@@ -1320,7 +1320,7 @@ export function Ideas() {
   const [searchQuery, setSearchQuery] = useState("");
   const [showFilters, setShowFilters] = useState(false);
   const [showTimezoneWarning, setShowTimezoneWarning] = useState(false);
-  const [hideCompleted, setHideCompleted] = useState(false);
+  const [hideCompleted, setHideCompleted] = useState(true);
   const [selectedTags, setSelectedTags] = useState([]);
   const [timeFilter, setTimeFilter] = useState(null); // 'today', 'tomorrow', 'overdue', 'week', 'next_week', 'next_month'
   const [userFilter, setUserFilter] = useState(null);
@@ -1849,6 +1849,15 @@ export function Ideas() {
     if (viewMode === 'timeline') {
       const todayHeader = formatColumnHeader(dateInfo.today, 'today');
       const overdueCount = organizedTasks.overdue.length;
+      const sortedOverdue = [...organizedTasks.overdue].sort((a, b) => {
+        if (a.completed !== b.completed) return a.completed ? 1 : -1;
+        const aDate = parseDueDateToLocal(a.dueDate);
+        const bDate = parseDueDateToLocal(b.dueDate);
+        if (!aDate && !bDate) return 0;
+        if (!aDate) return 1;
+        if (!bDate) return -1;
+        return aDate - bDate;
+      });
       const columns = [
         {
           key: 'today',
@@ -1856,7 +1865,7 @@ export function Ideas() {
           subtitle: overdueCount
             ? `${todayHeader.subtitle} · ${overdueCount} overdue`
             : todayHeader.subtitle,
-          tasks: [...organizedTasks.overdue, ...organizedTasks.today],
+          tasks: [...sortedOverdue, ...organizedTasks.today],
           targetDate: dateInfo.today,
           isToday: true,
         },
