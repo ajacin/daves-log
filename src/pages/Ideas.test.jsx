@@ -85,6 +85,12 @@ const yesterday = new Date(today);
 yesterday.setDate(today.getDate() - 1);
 const yesterdayStr = `${yesterday.getFullYear()}-${String(yesterday.getMonth() + 1).padStart(2, '0')}-${String(yesterday.getDate()).padStart(2, '0')}`;
 
+function dateStr(offsetDays) {
+  const date = new Date(today);
+  date.setDate(today.getDate() + offsetDays);
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+}
+
 function getCard(title) {
   const titleNode = screen.getAllByText(title)[0];
   return titleNode.closest('[data-severity]');
@@ -687,6 +693,33 @@ describe('Task board card structure', () => {
     expect(within(column).getByText('Today Task')).toBeInTheDocument();
   });
 
+  it('sorts overdue tasks by due date, most overdue first', async () => {
+    mockIdeasData = [
+      makeTask({
+        $id: 'newer-overdue',
+        title: 'Newer Overdue Task',
+        dueDate: dateStr(-1),
+      }),
+      makeTask({
+        $id: 'older-overdue',
+        title: 'Older Overdue Task',
+        dueDate: dateStr(-10),
+      }),
+    ];
+
+    render(<Ideas />);
+    await waitFor(() => {
+      expect(screen.queryByText('Loading…')).not.toBeInTheDocument();
+    });
+
+    const column = getDesktopColumn('TODAY');
+    const titles = within(column)
+      .getAllByText(/Overdue Task/)
+      .map((node) => node.textContent);
+
+    expect(titles).toEqual(['Older Overdue Task', 'Newer Overdue Task']);
+  });
+
   it('renders the wrapped grid layout when selected', async () => {
     useSettings.setState({ boardLayout: 'grid' });
     mockIdeasData = [
@@ -812,6 +845,8 @@ describe('Task card checkbox accessibility', () => {
       expect(screen.queryByText('Loading…')).not.toBeInTheDocument();
     });
 
+    fireEvent.click(screen.getByTitle('Show done'));
+
     const card = getCard('Done Task');
     const checkbox = within(card).getByRole('checkbox', {
       name: /mark "done task" incomplete/i,
@@ -848,9 +883,16 @@ describe('Task column header and quick add', () => {
     expect(quickAddForm).toHaveClass('quick-add-box', 'rounded-lg', 'border');
   });
 
-  it('toggles hide-completed from the column menu', async () => {
+  it('hides completed tasks by default and toggles them from the column menu', async () => {
     mockIdeasData = [
       makeTask({ $id: 'col-2', title: 'Menu Column Task', dueDate: todayStr }),
+      makeTask({
+        $id: 'col-3',
+        title: 'Hidden Done Task',
+        completed: true,
+        completedAt: new Date().toISOString(),
+        dueDate: todayStr,
+      }),
     ];
 
     render(<Ideas />);
@@ -858,12 +900,16 @@ describe('Task column header and quick add', () => {
       expect(screen.queryByText('Loading…')).not.toBeInTheDocument();
     });
 
+    expect(screen.queryByText('Hidden Done Task')).not.toBeInTheDocument();
+    expect(screen.getByTitle('Show done')).toBeInTheDocument();
+
     const column = getDesktopColumn('TODAY');
     fireEvent.click(within(column).getByRole('button', { name: 'TODAY column options' }));
-    expect(within(column).getByText('Add task')).toBeInTheDocument();
+    expect(within(column).getByText('Show completed')).toBeInTheDocument();
 
-    fireEvent.click(within(column).getByText('Hide completed'));
-    expect(screen.getByTitle('Show done')).toBeInTheDocument();
+    fireEvent.click(within(column).getByText('Show completed'));
+    expect(screen.getByTitle('Hide done')).toBeInTheDocument();
+    expect(screen.getByText('Hidden Done Task')).toBeInTheDocument();
   });
 });
 
