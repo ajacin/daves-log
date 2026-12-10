@@ -78,6 +78,7 @@ import toast from 'react-hot-toast';
 import React from "react";
 import confetti from 'canvas-confetti';
 import { useMobileNav } from '../lib/hooks/useMobileNav';
+import { useDesktopBoard } from '../lib/hooks/useDesktopBoard';
 
 // When enabled, a Netlify scheduled function owns recurring occurrences, so
 // completion no longer predicts/creates the next one on the client.
@@ -688,7 +689,7 @@ function TaskItem({ task, onToggleComplete, onEdit, onDelete, onQuickDateUpdate,
       style={{ backgroundColor: rowBackground }}
       className={`task-card group flex items-start gap-2.5 rounded-[10px] border border-td-border p-3 transition-shadow duration-150 ${
         !task.completed ? 'cursor-move' : 'cursor-default'
-      }`}
+      } ${isOverdue ? 'border-l-[3px] border-l-red-500' : ''}`}
     >
       {/* Checkbox — 18px visual, wider hit area, 3:1+ non-text contrast */}
       <button
@@ -1071,6 +1072,7 @@ function TimelineColumn({
   targetDate,
   isToday = false,
   isOverdue = false,
+  boardLayout = 'row',
   processingTasks,
   hideMobileHeader = false,
   onTaskDrop,
@@ -1160,7 +1162,11 @@ function TimelineColumn({
 
   return (
     <div
-      className={`flex h-full min-h-0 w-full min-w-0 flex-col rounded-xl border border-td-border bg-td-bg transition-colors ${
+      className={`flex h-full min-h-0 w-full min-w-0 flex-col rounded-xl border border-td-faint/60 bg-td-bg transition-colors ${
+        boardLayout === 'grid'
+          ? 'lg:w-full lg:min-w-0 lg:max-w-none'
+          : 'lg:w-auto lg:flex-1 lg:min-w-[210px] lg:max-w-[300px]'
+      } ${
         isDragOver ? 'border-td-border-strong bg-td-hover' : ''
       }`}
       onDragOver={handleDragOver}
@@ -1245,7 +1251,7 @@ function TimelineColumn({
       )}
 
       {/* Content — flex-1 + min-h-0: single column scroll inside viewport (mobile + desktop) */}
-      <div className={`flex-1 min-h-0 overflow-y-auto ${hideMobileHeader ? 'pt-1' : ''}`}>
+      <div className={`flex-1 min-h-0 overflow-y-auto overscroll-y-contain ${hideMobileHeader ? 'pt-1' : ''}`}>
         {/* Inline Add */}
         <QuickAddTask
           onAdd={handleAddTask}
@@ -1286,6 +1292,8 @@ export function Ideas() {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const isMobileNav = useMobileNav();
+  const isDesktopBoard = useDesktopBoard();
+  const boardLayout = useSettings((state) => state.boardLayout);
 
   const workspaces = useWorkspaces((state) => state.workspaces);
   const activeWorkspaceId = useWorkspaces((state) => state.activeWorkspaceId);
@@ -1839,9 +1847,19 @@ export function Ideas() {
   // Get current columns for mobile navigation
   const currentColumns = useMemo(() => {
     if (viewMode === 'timeline') {
+      const todayHeader = formatColumnHeader(dateInfo.today, 'today');
+      const overdueCount = organizedTasks.overdue.length;
       const columns = [
-        { key: 'overdue', title: 'OVERDUE', subtitle: 'Past tasks', tasks: organizedTasks.overdue, isOverdue: true },
-        { key: 'today', title: formatColumnHeader(dateInfo.today, 'today').title, subtitle: formatColumnHeader(dateInfo.today, 'today').subtitle, tasks: organizedTasks.today, targetDate: dateInfo.today, isToday: true },
+        {
+          key: 'today',
+          title: todayHeader.title,
+          subtitle: overdueCount
+            ? `${todayHeader.subtitle} · ${overdueCount} overdue`
+            : todayHeader.subtitle,
+          tasks: [...organizedTasks.overdue, ...organizedTasks.today],
+          targetDate: dateInfo.today,
+          isToday: true,
+        },
         { key: 'tomorrow', title: formatColumnHeader(dateInfo.tomorrow, 'tomorrow').title, subtitle: formatColumnHeader(dateInfo.tomorrow, 'tomorrow').subtitle, tasks: organizedTasks.tomorrow, targetDate: dateInfo.tomorrow },
         { key: 'dayAfterTomorrow', title: formatColumnHeader(dateInfo.dayAfterTomorrow, 'dayAfterTomorrow').title, subtitle: formatColumnHeader(dateInfo.dayAfterTomorrow, 'dayAfterTomorrow').subtitle, tasks: organizedTasks.dayAfterTomorrow, targetDate: dateInfo.dayAfterTomorrow }
       ];
@@ -1879,6 +1897,13 @@ export function Ideas() {
     }
     return [];
   }, [viewMode, organizedTasks, dateInfo, formatColumnHeader, priorityTags]);
+
+  // Keep the mobile column navigator in range when columns disappear.
+  useEffect(() => {
+    setCurrentColumnIndex((prev) =>
+      Math.min(prev, Math.max(0, currentColumns.length - 1))
+    );
+  }, [currentColumns.length]);
 
   // Columns offered by the card menu's "Move to" submenu. Only columns with a
   // concrete target date (or Unscheduled) are actionable; tag columns and
@@ -3163,6 +3188,46 @@ Rules:
     setIsAIGenOpen(true);
   };
 
+  const renderBoardColumn = (column) => {
+    const getAddTaskHandler = () => {
+      if (column.isTag && column.tagName) {
+        return (taskData) => handleAddTask({ ...taskData, tags: [...(taskData.tags || []), column.tagName] });
+      }
+      return column.targetDate ? (taskData) => handleAddTask(taskData, column.targetDate) : handleAddTask;
+    };
+
+    return (
+      <TimelineColumn
+        key={column.key}
+        boardLayout={boardLayout}
+        title={column.title}
+        subtitle={column.subtitle}
+        tasks={column.tasks}
+        onAddTask={getAddTaskHandler()}
+        type={column.key}
+        targetDate={column.targetDate}
+        isToday={column.isToday}
+        isOverdue={column.isOverdue}
+        processingTasks={processingTasks}
+        onTaskDrop={handleTaskDrop}
+        onToggleComplete={handleToggleComplete}
+        onEdit={handleEditTask}
+        onDelete={handleDeleteTask}
+        onQuickDateUpdate={handleQuickDateUpdate}
+        onSetDate={handleSetTaskDate}
+        onToggleSubtask={handleToggleSubtask}
+        hideCompleted={hideCompleted}
+        onToggleHideCompleted={() => setHideCompleted(!hideCompleted)}
+        moveTargets={moveTargets}
+        workspaceTargets={workspaceMoveTargets}
+        onMoveToWorkspace={handleMoveToWorkspace}
+        suggestedTags={
+          workspaceTagPool.length ? workspaceTagPool : PREDEFINED_TAGS
+        }
+      />
+    );
+  };
+
   const renderListTask = (task) => (
     <TaskItem
       key={task.$id}
@@ -3549,6 +3614,7 @@ Rules:
         {viewMode === 'timeline' || viewMode === 'tags' ? (
           <>
             {/* Mobile Navigation — single column */}
+            {!isDesktopBoard && (
             <div
               className="flex flex-col flex-1 min-h-0 gap-2 overflow-hidden px-3 pb-3 pt-3 lg:hidden"
               onTouchStart={handleTouchStart}
@@ -3631,51 +3697,21 @@ Rules:
                 </div>
               )}
             </div>
+            )}
 
-            {/* Desktop — wrapped card columns, sized to the viewport (no page scroll) */}
-            <div className="hidden min-h-0 flex-1 overflow-hidden bg-td-hover p-4 lg:block">
-              <div className="grid h-full min-h-0 grid-cols-1 auto-rows-[minmax(0,1fr)] gap-4 lg:grid-cols-3 xl:grid-cols-4">
-                {currentColumns.map((column) => {
-                  const getAddTaskHandler = () => {
-                    if (column.isTag && column.tagName) {
-                      return (taskData) => handleAddTask({ ...taskData, tags: [...(taskData.tags || []), column.tagName] });
-                    }
-                    return column.targetDate ? (taskData) => handleAddTask(taskData, column.targetDate) : handleAddTask;
-                  };
-                  return (
-                    <TimelineColumn
-                      key={column.key}
-                      title={column.title}
-                      subtitle={column.subtitle}
-                      tasks={column.tasks}
-                      onAddTask={getAddTaskHandler()}
-                      type={column.key}
-                      targetDate={column.targetDate}
-                      isToday={column.isToday}
-                      isOverdue={column.isOverdue}
-                      processingTasks={processingTasks}
-                      onTaskDrop={handleTaskDrop}
-                      onToggleComplete={handleToggleComplete}
-                      onEdit={handleEditTask}
-                      onDelete={handleDeleteTask}
-                      onQuickDateUpdate={handleQuickDateUpdate}
-                      onSetDate={handleSetTaskDate}
-                      onToggleSubtask={handleToggleSubtask}
-                      hideCompleted={hideCompleted}
-                      onToggleHideCompleted={() => setHideCompleted(!hideCompleted)}
-                      moveTargets={moveTargets}
-                      workspaceTargets={workspaceMoveTargets}
-                      onMoveToWorkspace={handleMoveToWorkspace}
-                      suggestedTags={
-                        workspaceTagPool.length
-                          ? workspaceTagPool
-                          : PREDEFINED_TAGS
-                      }
-                    />
-                  );
-                })}
-              </div>
-            </div>
+            {isDesktopBoard && (
+              boardLayout === 'grid' ? (
+                <div className="hidden min-h-0 flex-1 overflow-hidden bg-td-hover p-4 lg:block">
+                  <div className="grid h-full min-h-0 grid-cols-1 auto-rows-[minmax(0,1fr)] gap-4 lg:grid-cols-3 xl:grid-cols-4">
+                    {currentColumns.map(renderBoardColumn)}
+                  </div>
+                </div>
+              ) : (
+                <div className="hidden min-h-0 flex-1 gap-4 overflow-x-auto bg-td-hover p-4 lg:flex">
+                  {currentColumns.map(renderBoardColumn)}
+                </div>
+              )
+            )}
           </>
         ) : (
           /* List View */
