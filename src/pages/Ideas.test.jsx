@@ -636,15 +636,22 @@ describe('Task board card structure', () => {
 
     const column = getDesktopColumn('TODAY');
     expect(column).not.toBeNull();
-    expect(column).toHaveClass('rounded-xl', 'border', 'border-td-border', 'lg:h-[480px]');
+    expect(column).toHaveClass('rounded-xl', 'border', 'border-td-border', 'h-full', 'min-h-0');
 
     const grid = column.parentElement;
-    expect(grid).toHaveClass('grid', 'gap-4', 'lg:grid-cols-3');
+    expect(grid).toHaveClass(
+      'grid',
+      'gap-4',
+      'h-full',
+      'min-h-0',
+      'lg:grid-cols-3',
+      'auto-rows-[minmax(0,1fr)]'
+    );
     expect(grid).not.toHaveClass('overflow-x-auto');
 
     const board = grid.parentElement;
-    expect(board).toHaveClass('p-4', 'overflow-y-auto', 'overflow-x-hidden');
-    expect(board).not.toHaveClass('overflow-x-auto');
+    expect(board).toHaveClass('p-4', 'overflow-hidden');
+    expect(board).not.toHaveClass('overflow-x-auto', 'overflow-y-auto');
 
     const card = getCard('Layout Task');
     expect(card).not.toBeNull();
