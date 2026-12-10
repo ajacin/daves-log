@@ -636,13 +636,40 @@ describe('Task board card structure', () => {
 
     const column = getDesktopColumn('TODAY');
     expect(column).not.toBeNull();
-    expect(column).toHaveClass('rounded-xl', 'border', 'border-td-border');
-    expect(column.parentElement).toHaveClass('gap-4', 'p-4');
+    expect(column).toHaveClass('rounded-xl', 'border', 'border-td-border', 'lg:h-[480px]');
+
+    const grid = column.parentElement;
+    expect(grid).toHaveClass('grid', 'gap-4', 'lg:grid-cols-3');
+    expect(grid).not.toHaveClass('overflow-x-auto');
+
+    const board = grid.parentElement;
+    expect(board).toHaveClass('p-4', 'overflow-y-auto', 'overflow-x-hidden');
+    expect(board).not.toHaveClass('overflow-x-auto');
 
     const card = getCard('Layout Task');
     expect(card).not.toBeNull();
     expect(card).toHaveClass('task-card', 'rounded-[10px]', 'border', 'p-3');
     expect(card.parentElement).toHaveClass('space-y-2.5');
+  });
+
+  it('shows an UNSCHEDULED section in list view', async () => {
+    mockIdeasData = [
+      makeTask({ $id: 'dated-task', title: 'Dated Task', dueDate: todayStr }),
+      makeTask({ $id: 'undated-task', title: 'Undated Task', dueDate: null }),
+    ];
+
+    render(<Ideas />);
+    await waitFor(() => {
+      expect(screen.queryByText('Loading…')).not.toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'list view' }));
+
+    await waitFor(() => {
+      expect(screen.getByText('Unscheduled')).toBeInTheDocument();
+    });
+    expect(screen.getByText('Dated Task')).toBeInTheDocument();
+    expect(screen.getByText('Undated Task')).toBeInTheDocument();
   });
 
   it('collapses multiple tags into one summary and expands to show all', async () => {
