@@ -1160,7 +1160,7 @@ function TimelineColumn({
 
   return (
     <div
-      className={`flex h-full min-h-0 w-full min-w-0 flex-col rounded-xl border border-td-border bg-td-bg transition-colors lg:h-[480px] ${
+      className={`flex h-full min-h-0 w-full min-w-0 flex-col rounded-xl border border-td-border bg-td-bg transition-colors ${
         isDragOver ? 'border-td-border-strong bg-td-hover' : ''
       }`}
       onDragOver={handleDragOver}
@@ -3632,9 +3632,9 @@ Rules:
               )}
             </div>
 
-            {/* Desktop — wrapped card columns (no horizontal scroll) */}
-            <div className="hidden min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-y-contain bg-td-hover p-4 lg:block">
-              <div className="grid grid-cols-1 gap-4 lg:grid-cols-3 xl:grid-cols-4">
+            {/* Desktop — wrapped card columns, sized to the viewport (no page scroll) */}
+            <div className="hidden min-h-0 flex-1 overflow-hidden bg-td-hover p-4 lg:block">
+              <div className="grid h-full min-h-0 grid-cols-1 auto-rows-[minmax(0,1fr)] gap-4 lg:grid-cols-3 xl:grid-cols-4">
                 {currentColumns.map((column) => {
                   const getAddTaskHandler = () => {
                     if (column.isTag && column.tagName) {
