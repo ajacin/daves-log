@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect } from 'react'
 import { extractDateFromTask, getDateSuggestions, formatDateForDisplay } from '../lib/utils/dateParser'
+import { escapeHtml } from '../lib/utils/escapeHtml'
 
 export function SmartDateTextarea({ 
   value, 
@@ -28,30 +29,30 @@ export function SmartDateTextarea({
 
     const lines = value.split('\n')
     const highlightedLines = lines.map(line => {
-      if (!line.trim()) return line
+      if (!line.trim()) return escapeHtml(line)
 
       const dateInfo = extractDateFromTask(line)
-      if (!dateInfo) return line
+      if (!dateInfo) return escapeHtml(line)
 
       const { parsed, startIndex, endIndex } = dateInfo
-      
+
       if (parsed && parsed.confidence === 'high') {
         // Highlight the date part in blue
         const beforeDate = line.substring(0, startIndex)
         const datePart = line.substring(startIndex, endIndex)
         const afterDate = line.substring(endIndex)
-        
-        return `${beforeDate}<span class="bg-blue-100 text-blue-800 px-1 rounded font-medium">${datePart}</span>${afterDate}`
+
+        return `${escapeHtml(beforeDate)}<span class="bg-blue-100 text-blue-800 px-1 rounded font-medium">${escapeHtml(datePart)}</span>${escapeHtml(afterDate)}`
       } else if (parsed && parsed.isPartial) {
         // Highlight partial matches in orange
         const beforeDate = line.substring(0, startIndex)
         const datePart = line.substring(startIndex, endIndex)
         const afterDate = line.substring(endIndex)
-        
-        return `${beforeDate}<span class="bg-orange-100 text-orange-800 px-1 rounded font-medium">${datePart}</span>${afterDate}`
+
+        return `${escapeHtml(beforeDate)}<span class="bg-orange-100 text-orange-800 px-1 rounded font-medium">${escapeHtml(datePart)}</span>${escapeHtml(afterDate)}`
       }
-      
-      return line
+
+      return escapeHtml(line)
     })
 
     setHighlightedText(highlightedLines.join('\n'))

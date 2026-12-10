@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { toast } from 'react-hot-toast'
 import { useIdeas } from '../lib/context/ideas'
+import { useUser } from '../lib/context/user'
 import { useOnlineStatus } from './useOnlineStatus'
 import { SHOPPING_WORKSPACE_ID } from '../lib/constants/workspaces'
 import { effectiveWorkspaceId } from '../lib/workspaces/scope'
@@ -13,9 +14,12 @@ import {
   offlineDeleteShoppingItem,
   offlineToggleShoppingItem
 } from '../lib/offline/shoppingSync'
+import { deleteLegacyOfflineDatabase } from '../lib/offline/db'
 
 export function useShoppingOffline () {
   const ideas = useIdeas()
+  const { current: user } = useUser()
+  const userId = user?.$id || null
   const isOnline = useOnlineStatus()
 
   const [cachedItems, setCachedItems] = useState([])
@@ -25,46 +29,53 @@ export function useShoppingOffline () {
   const wasOffline = useRef(!navigator.onLine)
 
   const refreshCache = useCallback(async () => {
-    const items = await loadCachedShopping()
+    if (!userId) {
+      setCachedItems([])
+      setPendingCount(0)
+      setCacheReady(true)
+      return
+    }
+
+    const items = await loadCachedShopping(userId)
     setCachedItems(items)
-    const count = await getPendingSyncCount()
+    const count = await getPendingSyncCount(userId)
     setPendingCount(count)
     setCacheReady(true)
-  }, [])
+  }, [userId])
 
   const syncNow = useCallback(async () => {
-    if (!isOnline || isSyncing) return { synced: 0 }
+    if (!isOnline || !userId || isSyncing) return { synced: 0 }
     setIsSyncing(true)
     try {
-      const result = await flushShoppingSync(ideas)
+      const result = await flushShoppingSync(userId, ideas)
       await refreshCache()
       return result
     } finally {
       setIsSyncing(false)
     }
-  }, [ideas, isOnline, isSyncing, refreshCache])
+  }, [ideas, isOnline, isSyncing, userId, refreshCache])
 
-  // Load cache immediately on mount
+  // Remove the old unscoped cache once, then load this user's cache.
   useEffect(() => {
-    refreshCache()
+    deleteLegacyOfflineDatabase().finally(refreshCache)
   }, [refreshCache])
 
-  // Fetch from server when online
+  // Fetch from server when online.
   useEffect(() => {
-    if (!isOnline) return
+    if (!isOnline || !userId) return
     if (!ideas.current.length) {
       ideas.init()
     }
-  }, [isOnline, ideas])
+  }, [isOnline, userId, ideas])
 
-  // Persist server shopping items to cache when ideas update
-  const taskCount = ideas.current.length
+  // Persist server shopping items to the user's cache when ideas update.
+  const currentIdeas = ideas.current
   useEffect(() => {
-    if (!isOnline || !taskCount) return
-    cacheShoppingFromServer(ideas.current).then(refreshCache)
-  }, [isOnline, taskCount, refreshCache, ideas])
+    if (!isOnline || !userId || ideas.isLoading) return
+    cacheShoppingFromServer(userId, currentIdeas).then(refreshCache)
+  }, [isOnline, userId, ideas.isLoading, currentIdeas, refreshCache])
 
-  // Sync when coming back online
+  // Sync when coming back online.
   useEffect(() => {
     if (isOnline && wasOffline.current) {
       wasOffline.current = false
@@ -79,19 +90,21 @@ export function useShoppingOffline () {
     if (!isOnline) wasOffline.current = true
   }, [isOnline, syncNow])
 
-  // Sync any pending ops on initial load when online
+  // Sync any pending ops on initial load when online.
   useEffect(() => {
-    if (!isOnline) return
-    getPendingSyncCount().then((count) => {
+    if (!isOnline || !userId) return
+    getPendingSyncCount(userId).then((count) => {
       if (count > 0) syncNow()
     })
-  }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [isOnline, userId, syncNow])
 
   const shoppingItems = isOnline
     ? mergeOnlineAndLocal(ideas.current, cachedItems)
     : cachedItems.filter(isShoppingTask)
 
   const addItem = useCallback(async (payload) => {
+    if (!userId) return false
+
     const payloadWithWorkspace = {
       ...payload,
       workspaceId: SHOPPING_WORKSPACE_ID
@@ -103,12 +116,14 @@ export function useShoppingOffline () {
       return success
     }
 
-    await offlineAddShoppingItem(payloadWithWorkspace)
+    await offlineAddShoppingItem(userId, payloadWithWorkspace)
     await refreshCache()
     return true
-  }, [ideas, isOnline, refreshCache])
+  }, [ideas, isOnline, userId, refreshCache])
 
   const toggleItem = useCallback(async (id) => {
+    if (!userId) return false
+
     const item = shoppingItems.find((i) => i.$id === id)
     if (!item) return false
 
@@ -120,22 +135,24 @@ export function useShoppingOffline () {
       return success
     }
 
-    await offlineToggleShoppingItem(id, newCompleted)
+    await offlineToggleShoppingItem(userId, id, newCompleted)
     await refreshCache()
     return true
-  }, [ideas, isOnline, shoppingItems, refreshCache])
+  }, [ideas, isOnline, userId, shoppingItems, refreshCache])
 
   const deleteItem = useCallback(async (id) => {
+    if (!userId) return false
+
     if (isOnline && !isLocalIdCheck(id)) {
       const success = await ideas.remove(id, { source: 'shopping-list' })
       if (success) await refreshCache()
       return success
     }
 
-    await offlineDeleteShoppingItem(id)
+    await offlineDeleteShoppingItem(userId, id)
     await refreshCache()
     return true
-  }, [ideas, isOnline, refreshCache])
+  }, [ideas, isOnline, userId, refreshCache])
 
   const isLoading = !cacheReady && ideas.isLoading
 

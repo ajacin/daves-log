@@ -7,28 +7,49 @@ import {
   getSyncQueue,
   isLocalId,
   putShoppingItem,
-  putShoppingItems,
+  replaceShoppingItems,
   removeSyncOp
 } from './db'
 import { SHOPPING_WORKSPACE_ID } from '../constants/workspaces'
 import { effectiveWorkspaceId } from '../workspaces/scope'
 
-export async function cacheShoppingFromServer (tasks) {
-  const shopping = tasks.filter(
+/**
+ * Refresh the cached shopping list from the server.
+ *
+ * Pending local items are preserved; everything else in the cache is replaced
+ * so items deleted on the server (or on another device) do not linger.
+ */
+export async function cacheShoppingFromServer (userId, tasks) {
+  if (!userId) return
+
+  const shopping = (tasks || []).filter(
     (task) => effectiveWorkspaceId(task) === SHOPPING_WORKSPACE_ID
   )
-  if (shopping.length === 0) return
-  await putShoppingItems(shopping)
+  const cached = await getAllShoppingItems(userId)
+  const pending = cached.filter(
+    (item) => item._pending && isLocalId(item.$id)
+  )
+
+  const merged = new Map()
+  shopping.forEach((item) => merged.set(item.$id, item))
+  pending.forEach((item) => {
+    if (!merged.has(item.$id)) merged.set(item.$id, item)
+  })
+
+  await replaceShoppingItems(userId, [...merged.values()])
 }
 
-export async function loadCachedShopping () {
-  const items = await getAllShoppingItems()
+export async function loadCachedShopping (userId) {
+  if (!userId) return []
+  const items = await getAllShoppingItems(userId)
   return items.sort(
     (a, b) => new Date(b.$createdAt || b.entryDate || 0) - new Date(a.$createdAt || a.entryDate || 0)
   )
 }
 
-export async function offlineAddShoppingItem (payload) {
+export async function offlineAddShoppingItem (userId, payload) {
+  if (!userId) return null
+
   const localId = createLocalId()
   const now = new Date().toISOString()
   const item = {
@@ -41,8 +62,8 @@ export async function offlineAddShoppingItem (payload) {
     $updatedAt: now,
     _pending: true
   }
-  await putShoppingItem(item)
-  await addSyncOp({
+  await putShoppingItem(userId, item)
+  await addSyncOp(userId, {
     op: 'create',
     localId,
     payload: { ...payload, workspaceId: SHOPPING_WORKSPACE_ID }
@@ -50,8 +71,10 @@ export async function offlineAddShoppingItem (payload) {
   return item
 }
 
-export async function offlineToggleShoppingItem (id, completed) {
-  const items = await getAllShoppingItems()
+export async function offlineToggleShoppingItem (userId, id, completed) {
+  if (!userId) return null
+
+  const items = await getAllShoppingItems(userId)
   const item = items.find((i) => i.$id === id)
   if (!item) return null
 
@@ -63,14 +86,14 @@ export async function offlineToggleShoppingItem (id, completed) {
     $updatedAt: now,
     _pending: true
   }
-  await putShoppingItem(updated)
+  await putShoppingItem(userId, updated)
 
   if (isLocalId(id)) {
-    const queue = await getSyncQueue()
+    const queue = await getSyncQueue(userId)
     for (const entry of queue) {
-      if (entry.localId === id) await removeSyncOp(entry.id)
+      if (entry.localId === id) await removeSyncOp(userId, entry.id)
     }
-    await addSyncOp({
+    await addSyncOp(userId, {
       op: 'create',
       localId: id,
       payload: {
@@ -87,7 +110,7 @@ export async function offlineToggleShoppingItem (id, completed) {
       }
     })
   } else {
-    await addSyncOp({
+    await addSyncOp(userId, {
       op: 'update',
       taskId: id,
       updates: { completed, completedAt: completed ? now : null }
@@ -97,24 +120,28 @@ export async function offlineToggleShoppingItem (id, completed) {
   return updated
 }
 
-export async function offlineDeleteShoppingItem (id) {
-  await deleteShoppingItem(id)
+export async function offlineDeleteShoppingItem (userId, id) {
+  if (!userId) return
+
+  await deleteShoppingItem(userId, id)
   if (isLocalId(id)) {
-    const queue = await getSyncQueue()
+    const queue = await getSyncQueue(userId)
     for (const entry of queue) {
       if (entry.localId === id) {
-        await removeSyncOp(entry.id)
+        await removeSyncOp(userId, entry.id)
       }
     }
   } else {
-    await addSyncOp({ op: 'delete', taskId: id })
+    await addSyncOp(userId, { op: 'delete', taskId: id })
   }
 }
 
-export async function flushShoppingSync (ideas) {
-  if (!navigator.onLine || !ideas) return { synced: 0, failed: 0 }
+export async function flushShoppingSync (userId, ideas) {
+  if (!userId || !navigator.onLine || !ideas) {
+    return { synced: 0, failed: 0 }
+  }
 
-  const queue = await getSyncQueue()
+  const queue = await getSyncQueue(userId)
   if (queue.length === 0) return { synced: 0, failed: 0 }
 
   let synced = 0
@@ -131,8 +158,8 @@ export async function flushShoppingSync (ideas) {
           { source: 'offline-sync' }
         )
         if (success) {
-          if (entry.localId) await deleteShoppingItem(entry.localId)
-          await removeSyncOp(entry.id)
+          if (entry.localId) await deleteShoppingItem(userId, entry.localId)
+          await removeSyncOp(userId, entry.id)
           synced++
         } else {
           failed++
@@ -140,7 +167,7 @@ export async function flushShoppingSync (ideas) {
       } else if (entry.op === 'update') {
         const success = await ideas.update(entry.taskId, entry.updates, { source: 'offline-sync' })
         if (success) {
-          await removeSyncOp(entry.id)
+          await removeSyncOp(userId, entry.id)
           synced++
         } else {
           failed++
@@ -148,7 +175,7 @@ export async function flushShoppingSync (ideas) {
       } else if (entry.op === 'delete') {
         const success = await ideas.remove(entry.taskId, { source: 'offline-sync' })
         if (success) {
-          await removeSyncOp(entry.id)
+          await removeSyncOp(userId, entry.id)
           synced++
         } else {
           failed++
@@ -162,7 +189,7 @@ export async function flushShoppingSync (ideas) {
 
   if (synced > 0) {
     await ideas.init()
-    await cacheShoppingFromServer(ideas.current)
+    await cacheShoppingFromServer(userId, ideas.current)
   }
 
   return { synced, failed }

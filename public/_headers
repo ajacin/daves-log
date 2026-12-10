@@ -1,0 +1,16 @@
+# Security headers for Netlify.
+#
+# The CSP is intentionally strict: scripts are same-origin only, the service
+# worker no longer loads Workbox from a CDN, and the app does not render remote
+# images. If you move to a custom Appwrite endpoint, add its origin to
+# connect-src below.
+
+/*
+  X-Frame-Options: DENY
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: no-referrer
+  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=()
+  Strict-Transport-Security: max-age=31536000; includeSubDomains; preload
+  Cross-Origin-Opener-Policy: same-origin
+  X-Robots-Tag: noindex, nofollow, noarchive
+  Content-Security-Policy: default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' https://cloud.appwrite.io https://*.appwrite.io wss://cloud.appwrite.io wss://*.appwrite.io; worker-src 'self'; manifest-src 'self'; media-src 'self'; upgrade-insecure-requests

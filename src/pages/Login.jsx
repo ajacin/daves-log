@@ -1,6 +1,5 @@
 import { useState } from "react";
 import { useUser } from "../lib/context/user";
-import { Link } from "react-router-dom";
 import toast from "react-hot-toast";
 
 export function Login() {
@@ -105,12 +104,9 @@ export function Login() {
             </button>
           </form>
 
-          <Link
-            to="/register"
-            className="mt-3 flex min-h-[48px] w-full items-center justify-center rounded-md border border-td-border bg-td-bg px-3 text-base font-medium text-td-text transition-colors hover:border-td-border-strong hover:bg-td-hover sm:min-h-[44px]"
-          >
-            Create an account
-          </Link>
+          <p className="mt-3 text-center text-sm text-td-muted">
+            New accounts are disabled.
+          </p>
         </div>
       </main>
     </div>

@@ -1,14 +1,24 @@
 /**
  * Netlify Function: AI Task Generator
  *
- * Proxies user prompt to DeepSeek API and returns structured task objects.
- * Verifies the calling user is an admin (Appwrite labels check) before calling DeepSeek.
+ * Proxies user prompts to the DeepSeek API and returns structured task objects.
+ *
+ * The caller must present a short-lived Appwrite JWT (`X-Appwrite-JWT`). The
+ * function verifies it against `GET /account` and derives the user id and
+ * labels from Appwrite. A client-supplied user id is never trusted.
  *
  * Env vars required (set in Netlify dashboard):
  *   DEEPSEEK_API_KEY       - DeepSeek API key
- *   APPWRITE_PROJECT_ID    - Appwrite project ID
- *   APPWRITE_API_KEY       - Appwrite server API key (to look up user labels)
+ *   APPWRITE_PROJECT_ID    - Appwrite project ID (REACT_APP_PROJECT_ID fallback)
  *   APPWRITE_ENDPOINT      - (optional) defaults to https://cloud.appwrite.io/v1
+ *
+ * Abuse controls:
+ *   AI_ENABLED             - "false" disables the function entirely
+ *   AI_ALLOWED_LABELS      - comma-separated labels; "*" allows any account
+ *                            (default: admin)
+ *   AI_DAILY_LIMIT         - durable per-user daily cap (default: 20)
+ *   AI_MINUTE_LIMIT        - per-instance burst cap (default: 6/minute)
+ *   AI_MAX_OUTPUT_TOKENS   - output cap (default: 2048)
  */
 
 const DEEPSEEK_API = "https://api.deepseek.com/v1/chat/completions";
@@ -163,30 +173,6 @@ Rules:
 }
 
 /**
- * Call Appwrite Users API to check if a user has the "admin" label.
- */
-async function verifyAdmin(userId, appwriteEndpoint, projectId, apiKey) {
-  const url = `${appwriteEndpoint}/users/${userId}`;
-  const res = await fetch(url, {
-    headers: {
-      "X-Appwrite-Project": projectId,
-      "X-Appwrite-Key": apiKey,
-    },
-  });
-
-  if (!res.ok) {
-    const body = await res.text().catch(() => "");
-    throw new Error(
-      `Failed to verify user (${res.status}): ${body.slice(0, 200)}`
-    );
-  }
-
-  const user = await res.json();
-  const labels = user.labels || [];
-  return labels.includes("admin");
-}
-
-/**
  * Validate a single task object.
  * Returns { valid: boolean, task?: normalized, error?: string }
  */
@@ -281,42 +267,31 @@ function parseDeepSeekResponse(content) {
 
 // Netlify Function handler
 exports.handler = async (event) => {
-  // CORS preflight
   if (event.httpMethod === "OPTIONS") {
-    return {
-      statusCode: 204,
-      headers: {
-        "Access-Control-Allow-Origin": event.headers.origin || "*",
-        "Access-Control-Allow-Methods": "POST, OPTIONS",
-        "Access-Control-Allow-Headers": "Content-Type",
-        "Access-Control-Max-Age": "86400",
-      },
-      body: "",
-    };
+    return { statusCode: 204, headers: corsHeaders(event), body: "" };
   }
 
   if (event.httpMethod !== "POST") {
-    return {
-      statusCode: 405,
-      headers: corsHeaders(event),
-      body: JSON.stringify({ error: "Method not allowed" }),
-    };
+    return reply(event, 405, { error: "Method not allowed" });
   }
 
-  // --- Configuration ---
-  const deepseekKey = process.env.DEEPSEEK_API_KEY;
-  const appwriteProject = process.env.APPWRITE_PROJECT_ID;
-  const appwriteKey = process.env.APPWRITE_API_KEY;
-  const appwriteEndpoint =
-    process.env.APPWRITE_ENDPOINT || "https://cloud.appwrite.io/v1";
+  if (process.env.AI_ENABLED === "false") {
+    return reply(event, 503, { error: "AI is temporarily disabled" });
+  }
 
+  const deepseekKey = process.env.DEEPSEEK_API_KEY;
   if (!deepseekKey) {
     console.error("DEEPSEEK_API_KEY not configured");
-    return {
-      statusCode: 500,
-      headers: corsHeaders(event),
-      body: JSON.stringify({ error: "AI service not configured" }),
-    };
+    return reply(event, 500, { error: "AI service not configured" });
+  }
+
+  if (!APPWRITE_PROJECT) {
+    console.error("APPWRITE_PROJECT_ID not configured");
+    return reply(event, 500, { error: "AI service not configured" });
+  }
+
+  if (typeof event.body !== "string" || event.body.length > MAX_BODY_BYTES) {
+    return reply(event, 413, { error: "Request too large" });
   }
 
   // --- Parse request ---
@@ -324,57 +299,55 @@ exports.handler = async (event) => {
   try {
     body = JSON.parse(event.body || "{}");
   } catch {
-    return {
-      statusCode: 400,
-      headers: corsHeaders(event),
-      body: JSON.stringify({ error: "Invalid JSON body" }),
-    };
+    return reply(event, 400, { error: "Invalid JSON body" });
   }
 
-  const { prompt, userId, mode } = body;
+  // `userId` is deliberately not accepted: identity comes from the JWT.
+  const { prompt, mode } = body;
 
   if (!prompt || typeof prompt !== "string" || prompt.trim().length === 0) {
-    return {
-      statusCode: 400,
-      headers: corsHeaders(event),
-      body: JSON.stringify({ error: "prompt is required" }),
-    };
+    return reply(event, 400, { error: "prompt is required" });
   }
 
-  if (prompt.length > 8000) {
-    return {
-      statusCode: 400,
-      headers: corsHeaders(event),
-      body: JSON.stringify({ error: "prompt too long (max 8000 chars)" }),
-    };
+  if (prompt.length > MAX_PROMPT_LENGTH) {
+    return reply(event, 400, {
+      error: `prompt too long (max ${MAX_PROMPT_LENGTH} chars)`,
+    });
   }
 
-  // --- Verify admin (if configured) ---
-  if (appwriteProject && appwriteKey && userId) {
-    try {
-      const isAdmin = await verifyAdmin(
-        userId,
-        appwriteEndpoint,
-        appwriteProject,
-        appwriteKey
-      );
-      if (!isAdmin) {
-        return {
-          statusCode: 403,
-          headers: corsHeaders(event),
-          body: JSON.stringify({ error: "Admin access required" }),
-        };
-      }
-    } catch (err) {
-      console.error("Admin verification failed:", err.message);
-      return {
-        statusCode: 502,
-        headers: corsHeaders(event),
-        body: JSON.stringify({
-          error: "Unable to verify permissions. Try again later.",
-        }),
-      };
-    }
+  if (mode !== undefined && mode !== "tasks" && mode !== "shopping") {
+    return reply(event, 400, { error: "Invalid mode" });
+  }
+
+  // --- Authenticate with the Appwrite JWT ---
+  let caller;
+  try {
+    caller = await verifyCaller(event);
+  } catch (error) {
+    return reply(event, error.status || 401, { error: error.message });
+  }
+
+  if (!isAiAllowed(caller)) {
+    return reply(event, 403, {
+      error: "AI access is not enabled for this account",
+    });
+  }
+
+  let quota;
+  try {
+    quota = await consumeQuota(caller.$id);
+  } catch (error) {
+    console.error("AI quota error:", error.message);
+    return reply(event, 503, { error: "AI is temporarily unavailable" });
+  }
+
+  if (!quota.ok) {
+    return reply(
+      event,
+      429,
+      { error: "AI usage limit reached. Try again later." },
+      { "Retry-After": String(quota.retryAfter || 60) }
+    );
   }
 
   // --- Call DeepSeek API ---
@@ -399,7 +372,7 @@ exports.handler = async (event) => {
           { role: "user", content: prompt.trim() },
         ],
         temperature: 0.3, // low temp for structured extraction
-        max_tokens: 4096,
+        max_tokens: AI_MAX_OUTPUT_TOKENS,
         thinking: { type: "disabled" }, // non-thinking, matches legacy deepseek-chat
       }),
       signal: AbortSignal.timeout(30000), // 30s timeout
@@ -438,23 +411,9 @@ exports.handler = async (event) => {
       };
     }
 
-    // Surface DeepSeek's own message when available to aid debugging
-    let detail = "";
-    try {
-      detail = JSON.parse(errText)?.error?.message || "";
-    } catch {
-      detail = "";
-    }
-
-    return {
-      statusCode: 502,
-      headers: corsHeaders(event),
-      body: JSON.stringify({
-        error: detail
-          ? `AI service error (${deepseekRes.status}): ${detail.slice(0, 200)}`
-          : `AI service returned an error (${deepseekRes.status})`,
-      }),
-    };
+    return reply(event, 502, {
+      error: `AI service returned an error (${deepseekRes.status})`,
+    });
   }
 
   // --- Parse and validate response ---
@@ -477,13 +436,7 @@ exports.handler = async (event) => {
     rawTasks = parseDeepSeekResponse(content);
   } catch (err) {
     console.error("Parse error:", err.message);
-    return {
-      statusCode: 502,
-      headers: corsHeaders(event),
-      body: JSON.stringify({
-        error: `AI response could not be parsed: ${err.message}`,
-      }),
-    };
+    return reply(event, 502, { error: "AI response could not be parsed" });
   }
 
   // Validate each task, collect valid + warnings
@@ -506,11 +459,242 @@ exports.handler = async (event) => {
   };
 };
 
-/** CORS headers for all responses */
+// ─── Security helpers ───────────────────────────────────────
+
+const APPWRITE_ENDPOINT =
+  process.env.APPWRITE_ENDPOINT ||
+  process.env.REACT_APP_ENDPOINT ||
+  "https://cloud.appwrite.io/v1";
+const APPWRITE_PROJECT =
+  process.env.APPWRITE_PROJECT_ID || process.env.REACT_APP_PROJECT_ID;
+
+const MAX_PROMPT_LENGTH = 8000;
+const MAX_BODY_BYTES = 20000;
+const AI_DAILY_LIMIT = clampInt(process.env.AI_DAILY_LIMIT, 20, 1, 500);
+const AI_MINUTE_LIMIT = clampInt(process.env.AI_MINUTE_LIMIT, 6, 1, 60);
+const AI_MAX_OUTPUT_TOKENS = clampInt(
+  process.env.AI_MAX_OUTPUT_TOKENS,
+  2048,
+  256,
+  4096
+);
+const AI_ALLOWED_LABELS = String(process.env.AI_ALLOWED_LABELS || "admin")
+  .split(",")
+  .map((label) => label.trim())
+  .filter(Boolean);
+
+function clampInt(value, fallback, min, max) {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed)) return fallback;
+  return Math.min(max, Math.max(min, Math.floor(parsed)));
+}
+
+/**
+ * CORS is an allowlist, not a security boundary: non-browser clients ignore
+ * it. The JWT is what protects the endpoint. Never reflect an arbitrary origin
+ * and never allow credentials, because the JWT is carried in a header.
+ */
+function allowedOrigin(event) {
+  const origin = event.headers?.origin;
+  if (!origin) return null;
+
+  const allowed = new Set();
+  for (const value of [
+    process.env.ALLOWED_ORIGINS,
+    process.env.URL,
+    process.env.DEPLOY_URL,
+    process.env.DEPLOY_PRIME_URL,
+  ]) {
+    String(value || "")
+      .split(",")
+      .map((item) => item.trim().replace(/\/$/, ""))
+      .filter(Boolean)
+      .forEach((item) => allowed.add(item));
+  }
+
+  if (process.env.CONTEXT !== "production") {
+    [
+      "http://localhost:3000",
+      "http://localhost:8888",
+      "http://127.0.0.1:3000",
+      "http://127.0.0.1:8888",
+    ].forEach((item) => allowed.add(item));
+  }
+
+  return allowed.has(origin.replace(/\/$/, "")) ? origin : null;
+}
+
 function corsHeaders(event) {
-  return {
-    "Access-Control-Allow-Origin": event.headers.origin || "*",
-    "Access-Control-Allow-Credentials": "true",
+  const headers = {
+    "Access-Control-Allow-Methods": "POST, OPTIONS",
+    "Access-Control-Allow-Headers": "Content-Type, X-Appwrite-JWT",
+    "Access-Control-Max-Age": "86400",
+    "Cache-Control": "no-store",
     "Content-Type": "application/json",
+    Vary: "Origin",
   };
+  const origin = allowedOrigin(event);
+  if (origin) headers["Access-Control-Allow-Origin"] = origin;
+  return headers;
+}
+
+function reply(event, status, body, extra = {}) {
+  return {
+    statusCode: status,
+    headers: { ...corsHeaders(event), ...extra },
+    body: JSON.stringify(body),
+  };
+}
+
+function httpError(status, message) {
+  const error = new Error(message);
+  error.status = status;
+  return error;
+}
+
+/**
+ * Verify the caller with the Appwrite JWT. The request body is never trusted
+ * for identity; `caller.$id` and `caller.labels` come from Appwrite.
+ */
+async function verifyCaller(event) {
+  const jwt =
+    event.headers["x-appwrite-jwt"] || event.headers["X-Appwrite-JWT"] || "";
+  if (!jwt) throw httpError(401, "Sign in again to use AI.");
+  if (!APPWRITE_PROJECT) throw httpError(500, "AI service is not configured");
+
+  let res;
+  try {
+    res = await fetch(`${APPWRITE_ENDPOINT}/account`, {
+      headers: {
+        "X-Appwrite-Project": APPWRITE_PROJECT,
+        "X-Appwrite-JWT": jwt,
+        "X-Appwrite-Response-Format": "1.4.0",
+      },
+      signal: AbortSignal.timeout(10000),
+    });
+  } catch {
+    throw httpError(503, "Unable to verify your session. Try again.");
+  }
+
+  if (!res.ok) {
+    throw httpError(401, "Your session has expired. Sign in again.");
+  }
+
+  const account = await res.json().catch(() => null);
+  if (!account || !account.$id) {
+    throw httpError(401, "Your session has expired. Sign in again.");
+  }
+  return account;
+}
+
+function isAiAllowed(account) {
+  if (AI_ALLOWED_LABELS.includes("*")) return true;
+  const labels = Array.isArray(account?.labels) ? account.labels : [];
+  return AI_ALLOWED_LABELS.some((label) => labels.includes(label));
+}
+
+// Durable daily quota via Netlify Blobs. If Blobs is unavailable (for example
+// when the function is invoked outside Netlify), fall back to a per-instance
+// in-memory limiter. A quota *read/write error* fails closed.
+let blobsModule;
+try {
+  blobsModule = require("@netlify/blobs");
+} catch {
+  blobsModule = null;
+}
+
+let warnedNoBlobs = false;
+function usageStore() {
+  if (!blobsModule?.getStore) return null;
+  try {
+    return blobsModule.getStore("ai-usage");
+  } catch {
+    if (!warnedNoBlobs) {
+      console.warn("Netlify Blobs unavailable; using in-memory AI quota");
+      warnedNoBlobs = true;
+    }
+    return null;
+  }
+}
+
+const memoryUsage = new Map();
+const memoryMinute = new Map();
+
+function todayKey() {
+  return new Date().toISOString().slice(0, 10);
+}
+
+async function consumeQuota(userId) {
+  const day = todayKey();
+  const minute = Math.floor(Date.now() / 60000);
+
+  // Per-instance burst limit. Cheap, and it still applies if the durable
+  // store is unavailable.
+  const minuteKey = `${userId}:${minute}`;
+  const minuteCount = memoryMinute.get(minuteKey) || 0;
+  if (minuteCount >= AI_MINUTE_LIMIT) {
+    return { ok: false, retryAfter: 60 };
+  }
+  memoryMinute.set(minuteKey, minuteCount + 1);
+
+  if (memoryMinute.size > 1000) {
+    for (const key of memoryMinute.keys()) {
+      const bucket = Number(key.split(":").pop());
+      if (!Number.isFinite(bucket) || bucket < minute - 2) {
+        memoryMinute.delete(key);
+      }
+    }
+  }
+
+  const store = usageStore();
+  if (store) {
+    const key = `${userId}:${day}`;
+    let allowed = false;
+
+    try {
+      // Conditional writes keep concurrent requests from overshooting the
+      // cap: read the current ETag, write only if it has not changed.
+      for (let attempt = 0; attempt < 5 && !allowed; attempt += 1) {
+        const entry = await store.getWithMetadata(key);
+        const count = entry ? Number(entry.data || 0) : 0;
+
+        if (!Number.isFinite(count) || count < 0) {
+          throw new Error("Invalid quota record");
+        }
+        if (count >= AI_DAILY_LIMIT) {
+          return { ok: false, retryAfter: 3600 };
+        }
+
+        const options = entry
+          ? entry.etag
+            ? { onlyIfMatch: entry.etag }
+            : {}
+          : { onlyIfNew: true };
+
+        const result = await store.set(key, String(count + 1), options);
+        if (result && result.modified) allowed = true;
+      }
+
+      if (!allowed) {
+        throw new Error("Could not update quota atomically");
+      }
+    } catch (error) {
+      throw new Error(`quota store unavailable: ${error.message}`);
+    }
+  }
+
+  const memoryKey = `${userId}:${day}`;
+  const memoryCount = memoryUsage.get(memoryKey) || 0;
+  if (memoryCount >= AI_DAILY_LIMIT) {
+    return { ok: false, retryAfter: 3600 };
+  }
+  memoryUsage.set(memoryKey, memoryCount + 1);
+
+  if (memoryUsage.size > 1000) {
+    for (const key of memoryUsage.keys()) {
+      if (!key.endsWith(`:${day}`)) memoryUsage.delete(key);
+    }
+  }
+
+  return { ok: true };
 }

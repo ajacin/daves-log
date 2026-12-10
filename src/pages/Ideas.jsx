@@ -2938,7 +2938,7 @@ export function Ideas() {
     setAiBulkError(null);
 
     try {
-      const result = await generateTasks(aiBulkInput.trim(), user.current?.$id, controller.signal);
+      const result = await generateTasks(aiBulkInput.trim(), controller.signal);
 
       if (controller.signal.aborted) return;
 
@@ -4096,7 +4096,6 @@ Rules:
         isOpen={isAIGenOpen}
         onClose={() => { setIsAIGenOpen(false); setAiWorkspaceId(null); }}
         onTasksApproved={handleAITasksApproved}
-        userId={user.current?.$id}
       />
 
       <WorkspacePicker

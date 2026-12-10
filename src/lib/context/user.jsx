@@ -46,6 +46,18 @@ export function UserProvider(props) {
   async function logout() {
     try {
       await account.deleteSession("current");
+
+      // Do not leave the previous account's offline shopping data on a shared
+      // device. The cache is also user-scoped, so this is defense in depth.
+      if (user?.$id) {
+        try {
+          const { deleteOfflineDatabase } = await import("../offline/db");
+          await deleteOfflineDatabase(user.$id);
+        } catch {
+          /* offline data is best-effort */
+        }
+      }
+
       setUser(null);
       navigate("/");
     } catch (error) {
@@ -92,9 +104,9 @@ export function UserProvider(props) {
     if (!isInitialized) return;
 
     const currentPath = window.location.pathname;
-    const publicRoutes = ["/", "/login", "/register"];
+    const publicRoutes = ["/", "/login"];
     const isPublicRoute = publicRoutes.includes(currentPath);
-    const isDashboardRoute = currentPath.startsWith("/dashboard/ideas");
+    const isDashboardRoute = currentPath.startsWith("/dashboard");
 
     if (user && isPublicRoute && currentPath !== "/") {
       navigate("/dashboard");

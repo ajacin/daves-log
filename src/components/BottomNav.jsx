@@ -148,7 +148,6 @@ export function BottomNav () {
             setQuickAddWorkspaceId(null)
           }}
           onTasksApproved={handleTasksApproved}
-          userId={user?.$id}
           mode={quickAddMode}
         />
       </div>

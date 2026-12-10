@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect } from 'react'
 import { getDateSuggestions, formatDateForDisplay, extractDateFromTask } from '../lib/utils/dateParser'
+import { escapeHtml } from '../lib/utils/escapeHtml'
 
 export function SimpleBulkInput({ 
   value, 
@@ -24,7 +25,7 @@ export function SimpleBulkInput({
 
     const lines = text.split('\n')
     const highlightedLines = lines.map(line => {
-      if (!line.trim()) return line
+      if (!line.trim()) return escapeHtml(line)
 
       // Check if this line has a smart date
       const dateInfo = extractDateFromTask(line)
@@ -33,11 +34,11 @@ export function SimpleBulkInput({
         const beforeDate = line.substring(0, startIndex)
         const datePart = line.substring(startIndex, endIndex)
         const afterDate = line.substring(endIndex)
-        
-        return `${beforeDate}<span class="bg-blue-100 text-blue-800 px-1 rounded font-medium">${datePart}</span>${afterDate}`
+
+        return `${escapeHtml(beforeDate)}<span class="bg-blue-100 text-blue-800 px-1 rounded font-medium">${escapeHtml(datePart)}</span>${escapeHtml(afterDate)}`
       }
-      
-      return line
+
+      return escapeHtml(line)
     })
 
     return highlightedLines.join('\n')

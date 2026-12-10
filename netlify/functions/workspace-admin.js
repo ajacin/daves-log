@@ -15,6 +15,8 @@
  *   APPWRITE_ENDPOINT            - optional, defaults to cloud
  */
 
+const crypto = require("crypto");
+
 const ENDPOINT =
   process.env.APPWRITE_ENDPOINT ||
   process.env.REACT_APP_ENDPOINT ||
@@ -42,19 +44,58 @@ const {
 
 // ─── HTTP helpers ────────────────────────────────────────────
 
+/**
+ * CORS is an allowlist, not the security boundary. The JWT is. Never reflect
+ * an arbitrary origin.
+ */
+function allowedOrigin(event) {
+  const origin = event.headers?.origin;
+  if (!origin) return null;
+
+  const allowed = new Set();
+  for (const value of [
+    process.env.ALLOWED_ORIGINS,
+    process.env.URL,
+    process.env.DEPLOY_URL,
+    process.env.DEPLOY_PRIME_URL,
+  ]) {
+    String(value || "")
+      .split(",")
+      .map((item) => item.trim().replace(/\/$/, ""))
+      .filter(Boolean)
+      .forEach((item) => allowed.add(item));
+  }
+
+  if (process.env.CONTEXT !== "production") {
+    [
+      "http://localhost:3000",
+      "http://localhost:8888",
+      "http://127.0.0.1:3000",
+      "http://127.0.0.1:8888",
+    ].forEach((item) => allowed.add(item));
+  }
+
+  return allowed.has(origin.replace(/\/$/, "")) ? origin : null;
+}
+
 function corsHeaders(event) {
-  return {
-    "Access-Control-Allow-Origin": event.headers.origin || "*",
+  const headers = {
     "Access-Control-Allow-Methods": "POST, OPTIONS",
     "Access-Control-Allow-Headers": "Content-Type, X-Appwrite-JWT",
     "Access-Control-Max-Age": "86400",
+    "Cache-Control": "no-store",
+    "Content-Type": "application/json",
+    Vary: "Origin",
   };
+  const origin = allowedOrigin(event);
+  if (origin) headers["Access-Control-Allow-Origin"] = origin;
+  return headers;
 }
 
 function reply(event, status, body) {
   return {
     statusCode: status,
-    headers: { ...corsHeaders(event), "Content-Type": "application/json" },
+    headers: corsHeaders(event),
     body: JSON.stringify(body),
   };
 }
@@ -117,19 +158,29 @@ async function verifyCaller(event) {
     event.headers["x-appwrite-jwt"] || event.headers["X-Appwrite-JWT"] || "";
   if (!jwt) throw httpError(401, "Missing session token. Please sign in again.");
 
-  const res = await fetch(`${ENDPOINT}/account`, {
-    headers: {
-      "X-Appwrite-Project": PROJECT,
-      "X-Appwrite-JWT": jwt,
-      "X-Appwrite-Response-Format": "1.4.0",
-    },
-  });
+  let res;
+  try {
+    res = await fetch(`${ENDPOINT}/account`, {
+      headers: {
+        "X-Appwrite-Project": PROJECT,
+        "X-Appwrite-JWT": jwt,
+        "X-Appwrite-Response-Format": "1.4.0",
+      },
+      signal: AbortSignal.timeout(10000),
+    });
+  } catch {
+    throw httpError(503, "Unable to verify your session. Try again.");
+  }
 
   if (!res.ok) {
     throw httpError(401, "Your session has expired. Please sign in again.");
   }
 
-  return res.json();
+  const account = await res.json().catch(() => null);
+  if (!account || !account.$id) {
+    throw httpError(401, "Your session has expired. Please sign in again.");
+  }
+  return account;
 }
 
 function queryString(queries) {
@@ -142,6 +193,7 @@ const query = {
   equal: (attribute, values) => `equal("${attribute}", ${JSON.stringify(values)})`,
   isNull: (attribute) => `isNull("${attribute}")`,
   limit: (value) => `limit(${value})`,
+  offset: (value) => `offset(${value})`,
   cursorAfter: (id) => `cursorAfter("${id}")`,
   orderAsc: (attribute) => `orderAsc("${attribute}")`,
 };
@@ -417,17 +469,6 @@ async function findUserByEmail(email) {
   );
 }
 
-async function ensureTeam(teamId, name) {
-  try {
-    await api("/teams", {
-      method: "POST",
-      body: { teamId, name },
-    });
-  } catch (error) {
-    if (!isConflict(error)) throw error;
-  }
-}
-
 async function ensureMembership(teamId, userId, roles) {
   try {
     await api(`/teams/${teamId}/memberships`, {
@@ -440,10 +481,26 @@ async function ensureMembership(teamId, userId, roles) {
 }
 
 async function listMemberships(teamId) {
-  const result = await api(
-    `/teams/${teamId}/memberships?${queryString([query.limit(100)])}`
-  );
-  return result.memberships || [];
+  // Page through every membership. A squatter must not be able to hide
+  // behind the first page of results.
+  const memberships = [];
+  let offset = 0;
+
+  while (offset < 1000) {
+    const result = await api(
+      `/teams/${teamId}/memberships?${queryString([
+        query.limit(100),
+        query.offset(offset),
+      ])}`
+    );
+    const page = result.memberships || [];
+    memberships.push(...page);
+
+    if (page.length < 100) break;
+    offset += 100;
+  }
+
+  return memberships;
 }
 
 async function deleteMembershipById(teamId, membershipId) {
@@ -458,6 +515,112 @@ async function deleteTeam(teamId) {
   } catch (error) {
     if (!isNotFound(error)) throw error;
   }
+}
+
+/**
+ * Create a team with a server-generated, unguessable ID.
+ *
+ * The old code reused the workspace document ID as the team ID. Workspace IDs
+ * can be predicted (for example `personal_<userId>`), and any signed-in user
+ * can create a team with an ID of their choosing, so an attacker could squat
+ * the ID and be inside the team when the owner first shared the workspace.
+ */
+async function createUniqueTeam(name) {
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const teamId = crypto.randomBytes(16).toString("hex");
+    try {
+      await api("/teams", {
+        method: "POST",
+        body: { teamId, name },
+      });
+      return teamId;
+    } catch (error) {
+      if (!isConflict(error)) throw error;
+    }
+  }
+  throw httpError(500, "Could not create a secure sharing team");
+}
+
+/**
+ * Return a team the workspace owner actually controls.
+ *
+ * Existing workspaces keep their team unless the caller is not an owner of it,
+ * in which case we rotate to a fresh server-generated ID. Either way, the
+ * share flow prunes any member who is not the owner or an invited user.
+ */
+async function resolveTeamId(workspace, caller) {
+  if (workspace.teamId) {
+    let memberships = [];
+    try {
+      memberships = await listMemberships(workspace.teamId);
+    } catch (error) {
+      if (!isNotFound(error)) throw error;
+    }
+
+    const callerIsOwner = memberships.some(
+      (membership) =>
+        membership.userId === caller.$id &&
+        Array.isArray(membership.roles) &&
+        membership.roles.includes("owner")
+    );
+
+    if (callerIsOwner) {
+      return { teamId: workspace.teamId, rotated: false };
+    }
+
+    return { teamId: await createUniqueTeam(workspace.name), rotated: true };
+  }
+
+  return { teamId: await createUniqueTeam(workspace.name), rotated: false };
+}
+
+/**
+ * Remove every team member who is not the workspace owner or an explicitly
+ * shared user. This evicts a squatter who joined a predictable team ID.
+ */
+async function pruneTeamMembers(teamId, ownerId, allowedUserIds) {
+  const memberships = await listMemberships(teamId);
+  let removed = 0;
+
+  for (const membership of memberships) {
+    if (membership.userId === ownerId) continue;
+    if (allowedUserIds.has(membership.userId)) continue;
+    await deleteMembershipById(teamId, membership.$id);
+    removed += 1;
+  }
+
+  return removed;
+}
+
+/**
+ * One-shot hygiene action: prune every shared workspace the caller owns.
+ * Use this after deploying the sharing fix so teams created by the old code
+ * cannot retain a squatted membership.
+ */
+async function handleAudit(body, caller) {
+  const result = await listDocuments(WORKSPACES, [
+    query.equal("ownerId", [caller.$id]),
+    query.limit(100),
+  ]);
+
+  const workspaces = (result.documents || []).filter(
+    (workspace) =>
+      workspace.teamId && workspace.visibility === VIS.SHARED && !workspace.isSystem
+  );
+
+  let removed = 0;
+  for (const workspace of workspaces) {
+    const allowed = new Set(
+      parseSharedWith(workspace.sharedWith).map((entry) => entry.userId)
+    );
+    removed += await pruneTeamMembers(
+      workspace.teamId,
+      workspace.ownerId,
+      allowed
+    );
+  }
+
+  return { done: true, audited: workspaces.length, removed };
 }
 
 // ─── Actions ─────────────────────────────────────────────────
@@ -492,6 +655,18 @@ async function handleShare(body, caller) {
   if (!target) {
     throw httpError(404, "No account with that email. Ask them to register first.");
   }
+  if (target.status === false) {
+    throw httpError(403, "That account is not active.");
+  }
+  // Sharing is keyed by email, so the target must prove it controls that
+  // mailbox. Without this check, an attacker could register a victim's email
+  // address and receive access when the owner shares the workspace.
+  if (target.emailVerification !== true) {
+    throw httpError(
+      403,
+      "That account must verify its email address before it can be shared with."
+    );
+  }
   if (target.$id === caller.$id) {
     throw httpError(400, "You already own this workspace");
   }
@@ -501,15 +676,24 @@ async function handleShare(body, caller) {
     return { done: true, workspace, sharedWith, processed: 0 };
   }
 
-  const teamId = workspace.teamId || workspace.$id;
-  await ensureTeam(teamId, workspace.name);
+  const { teamId, rotated } = await resolveTeamId(workspace, caller);
   await ensureMembership(teamId, caller.$id, ["owner"]);
+
+  // Only the owner and explicitly shared users may remain in the team.
+  await pruneTeamMembers(
+    teamId,
+    workspace.ownerId,
+    new Set(sharedWith.map((entry) => entry.userId))
+  );
 
   if (workspace.teamId !== teamId) {
     await updateDocument(WORKSPACES, workspaceId, { teamId });
   }
 
-  if (!workspace.teamPermissionsApplied) {
+  const needsPermissionRewrite =
+    !workspace.teamPermissionsApplied || rotated || workspace.teamId !== teamId;
+
+  if (needsPermissionRewrite) {
     const queries = [
       query.equal("workspaceId", [workspaceId]),
       query.limit(PAGE_SIZE),
@@ -595,6 +779,9 @@ async function handleUnshare(body, caller) {
   if (workspace.ownerId !== caller.$id) {
     throw httpError(403, "Only the workspace owner can change sharing");
   }
+  if (userId === workspace.ownerId) {
+    throw httpError(400, "The workspace owner cannot be removed");
+  }
 
   const teamId = workspace.teamId;
   if (teamId) {
@@ -608,6 +795,16 @@ async function handleUnshare(body, caller) {
   const nextSharedWith = parseSharedWith(workspace.sharedWith).filter(
     (entry) => entry.userId !== userId
   );
+
+  // Also evict anyone who is not the owner or an explicitly shared user.
+  if (teamId) {
+    await pruneTeamMembers(
+      teamId,
+      workspace.ownerId,
+      new Set(nextSharedWith.map((entry) => entry.userId))
+    );
+  }
+
   const visibility =
     nextSharedWith.length > 0 ? VIS.SHARED : VIS.PRIVATE;
 
@@ -832,6 +1029,10 @@ exports.handler = async (event) => {
     return reply(event, 500, { error: "Workspace service is not configured" });
   }
 
+  if (typeof event.body !== "string" || event.body.length > 20000) {
+    return reply(event, 413, { error: "Request too large" });
+  }
+
   let body;
   try {
     body = JSON.parse(event.body || "{}");
@@ -851,13 +1052,19 @@ exports.handler = async (event) => {
         return reply(event, 200, await handleDelete(body, caller));
       case "migrate":
         return reply(event, 200, await handleMigrate(body, caller));
+      case "audit":
+        return reply(event, 200, await handleAudit(body, caller));
       default:
         return reply(event, 400, { error: "Unknown action" });
     }
   } catch (error) {
     console.error("workspace-admin error:", error.message);
-    return reply(event, error.status || 500, {
-      error: error.message || "Workspace request failed",
+    const status = Number(error.status) || 500;
+    return reply(event, status, {
+      error:
+        status >= 500
+          ? "Workspace request failed"
+          : error.message || "Workspace request failed",
     });
   }
 };

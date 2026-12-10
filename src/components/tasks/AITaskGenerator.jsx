@@ -54,7 +54,7 @@ const TAG_SUGGESTIONS = [
 
 // ─── Component ─────────────────────────────────────────────
 
-export function AITaskGenerator({ isOpen, onClose, onTasksApproved, userId, mode = "tasks" }) {
+export function AITaskGenerator({ isOpen, onClose, onTasksApproved, mode = "tasks" }) {
   const isShopping = mode === "shopping";
   // Phase: 'input' | 'generating' | 'review'
   const [phase, setPhase] = useState("input");
@@ -109,7 +109,7 @@ export function AITaskGenerator({ isOpen, onClose, onTasksApproved, userId, mode
     abortRef.current = controller;
 
     try {
-      const result = await generateTasks(text, userId || undefined, controller.signal, mode);
+      const result = await generateTasks(text, controller.signal, mode);
 
       if (controller.signal.aborted) return;
 
@@ -146,7 +146,7 @@ export function AITaskGenerator({ isOpen, onClose, onTasksApproved, userId, mode
     } finally {
       abortRef.current = null;
     }
-  }, [inputText, userId, mode]);
+  }, [inputText, mode]);
 
   const handleCancelGeneration = useCallback(() => {
     if (abortRef.current) {
