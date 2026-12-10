@@ -1160,7 +1160,7 @@ function TimelineColumn({
 
   return (
     <div
-      className={`flex h-full min-h-0 w-full flex-col rounded-xl border border-td-border bg-td-bg transition-colors lg:w-[300px] lg:shrink-0 ${
+      className={`flex h-full min-h-0 w-full min-w-0 flex-col rounded-xl border border-td-border bg-td-bg transition-colors lg:h-[480px] ${
         isDragOver ? 'border-td-border-strong bg-td-hover' : ''
       }`}
       onDragOver={handleDragOver}
@@ -1245,7 +1245,7 @@ function TimelineColumn({
       )}
 
       {/* Content — flex-1 + min-h-0: single column scroll inside viewport (mobile + desktop) */}
-      <div className={`flex-1 min-h-0 overflow-y-auto overscroll-y-contain ${hideMobileHeader ? 'pt-1' : ''}`}>
+      <div className={`flex-1 min-h-0 overflow-y-auto ${hideMobileHeader ? 'pt-1' : ''}`}>
         {/* Inline Add */}
         <QuickAddTask
           onAdd={handleAddTask}
@@ -1894,6 +1894,32 @@ export function Ideas() {
           }))
       : []
   ), [viewMode, currentColumns]);
+
+  // List view: one flat, date-ordered list split into scheduled vs unscheduled
+  // so the unscheduled tasks have an explicit, labeled section.
+  const listViewGroups = useMemo(() => {
+    const sorted = filteredTasks.slice().sort((a, b) => {
+      if (a.completed !== b.completed) return a.completed ? 1 : -1;
+      if (a.dueDate && b.dueDate) {
+        try {
+          const aDate = parseDueDateToLocal(a.dueDate);
+          const bDate = parseDueDateToLocal(b.dueDate);
+          if (!aDate || !bDate) return 0;
+          return aDate - bDate;
+        } catch {
+          return 0;
+        }
+      }
+      if (a.dueDate && !b.dueDate) return -1;
+      if (!a.dueDate && b.dueDate) return 1;
+      return new Date(b.entryDate || 0) - new Date(a.entryDate || 0);
+    });
+
+    return {
+      scheduled: sorted.filter((task) => Boolean(task.dueDate)),
+      unscheduled: sorted.filter((task) => !task.dueDate),
+    };
+  }, [filteredTasks]);
 
   // Mobile navigation functions
   const navigateColumn = (direction) => {
@@ -3137,6 +3163,24 @@ Rules:
     setIsAIGenOpen(true);
   };
 
+  const renderListTask = (task) => (
+    <TaskItem
+      key={task.$id}
+      task={task}
+      isProcessing={processingTasks.has(task.$id)}
+      onToggleComplete={handleToggleComplete}
+      onEdit={handleEditTask}
+      onDelete={handleDeleteTask}
+      onQuickDateUpdate={handleQuickDateUpdate}
+      onSetDate={handleSetTaskDate}
+      onMove={handleTaskDrop}
+      moveTargets={moveTargets}
+      workspaceTargets={workspaceMoveTargets}
+      onMoveToWorkspace={handleMoveToWorkspace}
+      onToggleSubtask={handleToggleSubtask}
+    />
+  );
+
   if (isLoading) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-td-bg">
@@ -3588,47 +3632,49 @@ Rules:
               )}
             </div>
 
-            {/* Desktop — card columns with horizontal scroll */}
-            <div className="hidden min-h-0 flex-1 gap-4 overflow-x-auto bg-td-hover p-4 lg:flex">
-              {currentColumns.map((column) => {
-                const getAddTaskHandler = () => {
-                  if (column.isTag && column.tagName) {
-                    return (taskData) => handleAddTask({ ...taskData, tags: [...(taskData.tags || []), column.tagName] });
-                  }
-                  return column.targetDate ? (taskData) => handleAddTask(taskData, column.targetDate) : handleAddTask;
-                };
-                return (
-                  <TimelineColumn
-                    key={column.key}
-                    title={column.title}
-                    subtitle={column.subtitle}
-                    tasks={column.tasks}
-                    onAddTask={getAddTaskHandler()}
-                    type={column.key}
-                    targetDate={column.targetDate}
-                    isToday={column.isToday}
-                    isOverdue={column.isOverdue}
-                    processingTasks={processingTasks}
-                    onTaskDrop={handleTaskDrop}
-                    onToggleComplete={handleToggleComplete}
-                    onEdit={handleEditTask}
-                    onDelete={handleDeleteTask}
-                    onQuickDateUpdate={handleQuickDateUpdate}
-                    onSetDate={handleSetTaskDate}
-                    onToggleSubtask={handleToggleSubtask}
-                    hideCompleted={hideCompleted}
-                    onToggleHideCompleted={() => setHideCompleted(!hideCompleted)}
-                    moveTargets={moveTargets}
-                    workspaceTargets={workspaceMoveTargets}
-                    onMoveToWorkspace={handleMoveToWorkspace}
-                    suggestedTags={
-                      workspaceTagPool.length
-                        ? workspaceTagPool
-                        : PREDEFINED_TAGS
+            {/* Desktop — wrapped card columns (no horizontal scroll) */}
+            <div className="hidden min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-y-contain bg-td-hover p-4 lg:block">
+              <div className="grid grid-cols-1 gap-4 lg:grid-cols-3 xl:grid-cols-4">
+                {currentColumns.map((column) => {
+                  const getAddTaskHandler = () => {
+                    if (column.isTag && column.tagName) {
+                      return (taskData) => handleAddTask({ ...taskData, tags: [...(taskData.tags || []), column.tagName] });
                     }
-                  />
-                );
-              })}
+                    return column.targetDate ? (taskData) => handleAddTask(taskData, column.targetDate) : handleAddTask;
+                  };
+                  return (
+                    <TimelineColumn
+                      key={column.key}
+                      title={column.title}
+                      subtitle={column.subtitle}
+                      tasks={column.tasks}
+                      onAddTask={getAddTaskHandler()}
+                      type={column.key}
+                      targetDate={column.targetDate}
+                      isToday={column.isToday}
+                      isOverdue={column.isOverdue}
+                      processingTasks={processingTasks}
+                      onTaskDrop={handleTaskDrop}
+                      onToggleComplete={handleToggleComplete}
+                      onEdit={handleEditTask}
+                      onDelete={handleDeleteTask}
+                      onQuickDateUpdate={handleQuickDateUpdate}
+                      onSetDate={handleSetTaskDate}
+                      onToggleSubtask={handleToggleSubtask}
+                      hideCompleted={hideCompleted}
+                      onToggleHideCompleted={() => setHideCompleted(!hideCompleted)}
+                      moveTargets={moveTargets}
+                      workspaceTargets={workspaceMoveTargets}
+                      onMoveToWorkspace={handleMoveToWorkspace}
+                      suggestedTags={
+                        workspaceTagPool.length
+                          ? workspaceTagPool
+                          : PREDEFINED_TAGS
+                      }
+                    />
+                  );
+                })}
+              </div>
             </div>
           </>
         ) : (
@@ -3646,40 +3692,21 @@ Rules:
             <div className="space-y-2.5">
               {filteredTasks.length > 0 ? (
                 <div className="space-y-2.5">
-                  {filteredTasks
-                    .slice()
-                    .sort((a, b) => {
-                      if (a.completed !== b.completed) return a.completed ? 1 : -1;
-                      if (a.dueDate && b.dueDate) {
-                        try {
-                          let aDate, bDate;
-                          aDate = parseDueDateToLocal(a.dueDate);
-                          bDate = parseDueDateToLocal(b.dueDate);
-                          if (!aDate || !bDate) return 0;
-                          return aDate - bDate;
-                        } catch { return 0; }
-                      }
-                      if (a.dueDate && !b.dueDate) return -1;
-                      if (!a.dueDate && b.dueDate) return 1;
-                      return new Date(b.entryDate || 0) - new Date(a.entryDate || 0);
-                    })
-                    .map((task) => (
-                      <TaskItem
-                        key={task.$id}
-                        task={task}
-                        isProcessing={processingTasks.has(task.$id)}
-                        onToggleComplete={handleToggleComplete}
-                        onEdit={handleEditTask}
-                        onDelete={handleDeleteTask}
-                        onQuickDateUpdate={handleQuickDateUpdate}
-                        onSetDate={handleSetTaskDate}
-                        onMove={handleTaskDrop}
-                        moveTargets={moveTargets}
-                        workspaceTargets={workspaceMoveTargets}
-                        onMoveToWorkspace={handleMoveToWorkspace}
-                        onToggleSubtask={handleToggleSubtask}
-                      />
-                    ))}
+                  {listViewGroups.scheduled.map(renderListTask)}
+
+                  {listViewGroups.unscheduled.length > 0 && (
+                    <div className="flex items-center gap-2 pb-0.5 pt-4">
+                      <span className="text-[11px] font-semibold uppercase tracking-wider text-td-muted">
+                        Unscheduled
+                      </span>
+                      <span className="rounded-full bg-td-hover px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-td-muted">
+                        {listViewGroups.unscheduled.length}
+                      </span>
+                      <div className="h-px flex-1 bg-td-border" />
+                    </div>
+                  )}
+
+                  {listViewGroups.unscheduled.map(renderListTask)}
                 </div>
               ) : (
                 <div className="py-12 text-center text-td-faint text-td-sm">
