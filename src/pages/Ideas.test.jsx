@@ -3,6 +3,7 @@ import { render, screen, fireEvent, within, waitFor, act } from '@testing-librar
 import userEvent from '@testing-library/user-event';
 import { Ideas } from './Ideas';
 import { useWorkspaces } from '../lib/context/workspaces';
+import { useSettings } from '../lib/context/settings';
 import {
   ALL_WORKSPACES_ID,
   buildPersonalWorkspace,
@@ -80,6 +81,10 @@ const tomorrow = new Date(today);
 tomorrow.setDate(tomorrow.getDate() + 1);
 const tomorrowStr = `${tomorrow.getFullYear()}-${String(tomorrow.getMonth() + 1).padStart(2, '0')}-${String(tomorrow.getDate()).padStart(2, '0')}`;
 
+const yesterday = new Date(today);
+yesterday.setDate(today.getDate() - 1);
+const yesterdayStr = `${yesterday.getFullYear()}-${String(yesterday.getMonth() + 1).padStart(2, '0')}-${String(yesterday.getDate()).padStart(2, '0')}`;
+
 function getCard(title) {
   const titleNode = screen.getAllByText(title)[0];
   return titleNode.closest('[data-severity]');
@@ -114,6 +119,7 @@ function makeTask(overrides = {}) {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  useSettings.setState({ boardLayout: 'row' });
   mockIdeasData = [];
   mockAdd = jest.fn().mockResolvedValue(true);
   mockRemove = jest.fn().mockResolvedValue(true);
@@ -636,27 +642,78 @@ describe('Task board card structure', () => {
 
     const column = getDesktopColumn('TODAY');
     expect(column).not.toBeNull();
-    expect(column).toHaveClass('rounded-xl', 'border', 'border-td-border', 'h-full', 'min-h-0');
-
-    const grid = column.parentElement;
-    expect(grid).toHaveClass(
-      'grid',
-      'gap-4',
+    expect(column).toHaveClass(
+      'rounded-xl',
+      'border',
+      'border-td-faint/60',
       'h-full',
       'min-h-0',
-      'lg:grid-cols-3',
-      'auto-rows-[minmax(0,1fr)]'
+      'lg:flex-1',
+      'lg:min-w-[210px]',
+      'lg:max-w-[300px]'
     );
-    expect(grid).not.toHaveClass('overflow-x-auto');
 
-    const board = grid.parentElement;
-    expect(board).toHaveClass('p-4', 'overflow-hidden');
-    expect(board).not.toHaveClass('overflow-x-auto', 'overflow-y-auto');
+    const board = column.parentElement;
+    expect(board).toHaveClass('gap-4', 'p-4', 'overflow-x-auto');
+    expect(board).not.toHaveClass('overflow-y-auto');
 
     const card = getCard('Layout Task');
     expect(card).not.toBeNull();
     expect(card).toHaveClass('task-card', 'rounded-[10px]', 'border', 'p-3');
     expect(card.parentElement).toHaveClass('space-y-2.5');
+  });
+
+  it('folds overdue tasks into TODAY and marks them with a red edge', async () => {
+    mockIdeasData = [
+      makeTask({ $id: 'overdue-task', title: 'Overdue Task', dueDate: yesterdayStr }),
+      makeTask({ $id: 'today-task', title: 'Today Task', dueDate: todayStr }),
+    ];
+
+    render(<Ideas />);
+    await waitFor(() => {
+      expect(screen.queryByText('Loading…')).not.toBeInTheDocument();
+    });
+
+    expect(screen.queryByText('OVERDUE')).not.toBeInTheDocument();
+    const column = getDesktopColumn('TODAY');
+    expect(column).not.toBeNull();
+    expect(within(column).getByText(/1 overdue/)).toBeInTheDocument();
+
+    const overdueCard = getCard('Overdue Task');
+    const todayCard = getCard('Today Task');
+    expect(overdueCard).toHaveClass('border-l-red-500', 'border-l-[3px]');
+    expect(todayCard).not.toHaveClass('border-l-red-500');
+    expect(within(column).getByText('Overdue Task')).toBeInTheDocument();
+    expect(within(column).getByText('Today Task')).toBeInTheDocument();
+  });
+
+  it('renders the wrapped grid layout when selected', async () => {
+    useSettings.setState({ boardLayout: 'grid' });
+    mockIdeasData = [
+      makeTask({ $id: 'grid-task', title: 'Grid Task', dueDate: todayStr }),
+    ];
+
+    render(<Ideas />);
+    await waitFor(() => {
+      expect(screen.queryByText('Loading…')).not.toBeInTheDocument();
+    });
+
+    const column = getDesktopColumn('TODAY');
+    expect(column).not.toBeNull();
+    expect(column).toHaveClass('lg:w-full', 'lg:max-w-none');
+
+    const grid = column.parentElement;
+    expect(grid).toHaveClass(
+      'grid',
+      'h-full',
+      'min-h-0',
+      'auto-rows-[minmax(0,1fr)]',
+      'lg:grid-cols-3'
+    );
+
+    const board = grid.parentElement;
+    expect(board).toHaveClass('overflow-hidden');
+    expect(board).not.toHaveClass('overflow-x-auto');
   });
 
   it('shows an UNSCHEDULED section in list view', async () => {

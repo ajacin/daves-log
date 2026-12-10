@@ -12,6 +12,12 @@ const SIDEPANEL_KEY = 'sidePanelModeV1'
 // Keys stored inside the Appwrite account preferences object.
 const TAG_COLORS_PREF = 'tagColors'
 const FALLBACK_TAG_COLOR_PREF = 'fallbackTagColor'
+const BOARD_LAYOUT_PREF = 'taskBoardLayout'
+
+const BOARD_LAYOUT_KEY = 'taskBoardLayoutV1'
+const BOARD_LAYOUTS = new Set(['row', 'grid'])
+const normalizeBoardLayout = (value) =>
+  BOARD_LAYOUTS.has(value) ? value : 'row'
 
 // Serialize preference writes so a migration save can never land after a newer
 // user choice and overwrite it.
@@ -30,7 +36,22 @@ export const useSettings = create((set, get) => ({
   prefs: {},
   tagColors: {},
   fallbackTagColor: DEFAULT_TAG_COLOR,
+  boardLayout: typeof window !== 'undefined'
+    ? normalizeBoardLayout(localStorage.getItem(BOARD_LAYOUT_KEY))
+    : 'row',
   isPrefsLoaded: false,
+
+  setBoardLayout: (mode) => {
+    const next = normalizeBoardLayout(mode)
+    if (typeof window !== 'undefined') {
+      localStorage.setItem(BOARD_LAYOUT_KEY, next)
+    }
+    set({ boardLayout: next })
+    // Avoid writing empty tag-color state before account prefs have loaded.
+    if (get().isPrefsLoaded) {
+      void get().savePreferences()
+    }
+  },
 
   loadPreferences: async () => {
     try {
@@ -45,12 +66,19 @@ export const useSettings = create((set, get) => ({
         DEFAULT_TAG_COLOR
       )
       const { tagColors, changed } = migrateTagColors(prefs[TAG_COLORS_PREF])
+      const boardLayout = normalizeBoardLayout(
+        prefs[BOARD_LAYOUT_PREF] || get().boardLayout
+      )
+      if (typeof window !== 'undefined') {
+        localStorage.setItem(BOARD_LAYOUT_KEY, boardLayout)
+      }
 
       set({
         prefs,
         tagColors,
         // The fallback is a fixed neutral gray, outside the tag palette.
         fallbackTagColor: DEFAULT_TAG_COLOR,
+        boardLayout,
         isPrefsLoaded: true,
       })
 
@@ -99,7 +127,7 @@ export const useSettings = create((set, get) => ({
    */
   savePreferences: async () => {
     const run = saveQueue.then(async () => {
-      const { tagColors, fallbackTagColor } = get()
+      const { tagColors, fallbackTagColor, boardLayout } = get()
 
       try {
         const { account } = await import('../appwrite')
@@ -108,6 +136,7 @@ export const useSettings = create((set, get) => ({
           ...current,
           [TAG_COLORS_PREF]: tagColors,
           [FALLBACK_TAG_COLOR_PREF]: fallbackTagColor,
+          [BOARD_LAYOUT_PREF]: boardLayout,
         }
 
         await account.updatePrefs(nextPrefs)

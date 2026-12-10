@@ -17,6 +17,8 @@ export function Settings() {
   const {
     sidePanelMode,
     setSidePanelMode,
+    boardLayout,
+    setBoardLayout,
     tagColors,
     setTagColor,
     removeTagColor,
@@ -38,6 +40,19 @@ export function Settings() {
     { value: 'auto', label: 'Automatic', description: "Automatically hide the menu when I'm working or switch screens" },
     { value: 'pinned', label: 'Pinned', description: 'Always keep the menu open' },
     { value: 'manual', label: 'Manual', description: 'Show the menu only when I tap the icon' },
+  ]
+
+  const boardLayoutOptions = [
+    {
+      value: 'row',
+      label: 'Single row',
+      description: 'Columns stay in one row and scroll sideways only when they do not fit.',
+    },
+    {
+      value: 'grid',
+      label: 'Wrapped grid',
+      description: 'Columns wrap into rows and fit the screen without sideways scrolling.',
+    },
   ]
 
   const knownTags = useMemo(() => {
@@ -230,6 +245,35 @@ export function Settings() {
           <p className="mt-1.5 text-td-xs text-td-faint">
             Adding a tag assigns the next free palette color; tap its swatch to change it.
           </p>
+        </section>
+
+        {/* Task board */}
+        <section>
+          <h2 className="text-td-base font-medium text-td-text md:text-td-sm">Task board</h2>
+          <p className="mt-1 text-td-sm text-td-muted">
+            Choose how the day columns are arranged on larger screens.
+          </p>
+          <div className="mt-3 space-y-2">
+            {boardLayoutOptions.map((option) => {
+              const selected = boardLayout === option.value
+              return (
+                <button
+                  key={option.value}
+                  type="button"
+                  onClick={() => setBoardLayout(option.value)}
+                  aria-pressed={selected}
+                  className={`block w-full border px-3 py-3 text-left transition-colors ${
+                    selected
+                      ? 'border-td-text bg-td-hover'
+                      : 'border-td-border hover:bg-td-hover'
+                  }`}
+                >
+                  <p className="text-td-sm font-medium text-td-text">{option.label}</p>
+                  <p className="text-td-xs text-td-muted">{option.description}</p>
+                </button>
+              )
+            })}
+          </div>
         </section>
 
         {/* Side panel */}

@@ -20,7 +20,7 @@ process.env.REACT_APP_COLLECTION_ID_WORKSPACES = 'test-workspaces-collection'
 Object.defineProperty(window, 'matchMedia', {
   writable: true,
   value: jest.fn().mockImplementation(query => ({
-    matches: false,
+    matches: String(query).includes('min-width: 1024px'),
     media: query,
     onchange: null,
     addListener: jest.fn(),
