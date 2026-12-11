@@ -2,7 +2,10 @@ import { useEffect, useMemo, useState } from 'react'
 import toast from 'react-hot-toast'
 import { useIdeas } from '../../lib/context/ideas'
 import { useWorkspaces } from '../../lib/context/workspaces'
-import { personalWorkspaceId } from '../../lib/constants/workspaces'
+import {
+  isProtectedWorkspace,
+  personalWorkspaceId,
+} from '../../lib/constants/workspaces'
 import {
   effectiveWorkspaceId,
   getSelectableWorkspaces,
@@ -18,6 +21,7 @@ export function WorkspaceDeleteDialog({ isOpen, workspace, onClose, onDeleted })
   const [strategy, setStrategy] = useState('move')
   const [destinationId, setDestinationId] = useState('')
   const [confirmDelete, setConfirmDelete] = useState(false)
+  const [confirmName, setConfirmName] = useState('')
   const [error, setError] = useState('')
   const [isDeleting, setIsDeleting] = useState(false)
   const [processed, setProcessed] = useState(0)
@@ -45,16 +49,20 @@ export function WorkspaceDeleteDialog({ isOpen, workspace, onClose, onDeleted })
     setStrategy(taskCount > 0 ? 'move' : 'delete-tasks')
     setDestinationId(defaultDestination?.$id || '')
     setConfirmDelete(false)
+    setConfirmName('')
     setError('')
     setIsDeleting(false)
     setProcessed(0)
   }, [isOpen, taskCount, currentUserId, destinations])
 
   if (!isOpen || !workspace) return null
+  if (isProtectedWorkspace(workspace, currentUserId)) return null
 
   const needsDestination = taskCount > 0 && strategy === 'move'
+  const nameMatches = confirmName === workspace.name
   const canSubmit =
     !isDeleting &&
+    nameMatches &&
     (taskCount === 0 ||
       (strategy === 'move' && Boolean(destinationId)) ||
       (strategy === 'delete-tasks' && confirmDelete))
@@ -71,6 +79,7 @@ export function WorkspaceDeleteDialog({ isOpen, workspace, onClose, onDeleted })
       {
         strategy: taskCount > 0 ? strategy : 'delete-tasks',
         destinationId: needsDestination ? destinationId : undefined,
+        confirmName,
       },
       (batch) => {
         if (batch?.processed) {
@@ -198,6 +207,35 @@ export function WorkspaceDeleteDialog({ isOpen, workspace, onClose, onDeleted })
           )}
         </div>
       )}
+
+      <div className="mt-4">
+        <label
+          htmlFor="delete-confirm-name"
+          className="block text-td-sm text-td-text"
+        >
+          Type{' '}
+          <span className="whitespace-pre-wrap break-words font-mono font-semibold text-td-text">
+            {workspace.name}
+          </span>{' '}
+          to confirm
+        </label>
+        <input
+          id="delete-confirm-name"
+          type="text"
+          value={confirmName}
+          onChange={(event) => setConfirmName(event.target.value)}
+          autoComplete="off"
+          autoCapitalize="off"
+          spellCheck={false}
+          disabled={isDeleting}
+          placeholder={workspace.name}
+          aria-describedby="delete-confirm-hint"
+          className="mt-2 min-h-[44px] w-full rounded-md border border-td-border bg-white px-2 text-td-sm text-td-text focus:outline-none"
+        />
+        <p id="delete-confirm-hint" className="mt-1 text-td-xs text-td-faint">
+          Case and spaces must match exactly.
+        </p>
+      </div>
 
       {isDeleting && processed > 0 && (
         <p className="mt-3 text-td-xs text-td-muted">

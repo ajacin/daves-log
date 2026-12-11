@@ -5,6 +5,7 @@ import {
   WORKSPACE_VISIBILITY,
   buildPersonalWorkspace,
   isPersonalWorkspaceId,
+  isProtectedWorkspace,
   markWorkspaceMigrationDone,
   personalWorkspaceId,
   readStoredActiveWorkspace,
@@ -120,7 +121,7 @@ export const useWorkspaces = create((set, get) => ({
             COLLECTION_ID,
             personal.$id,
             toWorkspaceWriteData(personal),
-            workspacePermissions(personal)
+            workspacePermissions({ ...personal, isProtected: true })
           )
           documents = [...documents, created]
         } catch (error) {
@@ -435,7 +436,7 @@ export const useWorkspaces = create((set, get) => ({
 
   deleteWorkspace: async (
     workspaceId,
-    { strategy = 'move', destinationId } = {},
+    { strategy = 'move', destinationId, confirmName } = {},
     onProgress
   ) => {
     const { currentUserId, workspaces } = get()
@@ -443,14 +444,20 @@ export const useWorkspaces = create((set, get) => ({
     if (!canManageWorkspace(workspace, currentUserId)) {
       return { ok: false, error: 'Only the owner can delete this workspace' }
     }
-    if (isPersonalWorkspaceId(workspaceId, currentUserId)) {
-      return { ok: false, error: 'Personal cannot be deleted' }
+    if (isProtectedWorkspace(workspace, currentUserId)) {
+      return { ok: false, error: `${workspace.name} cannot be deleted` }
+    }
+    if (confirmName !== workspace.name) {
+      return {
+        ok: false,
+        error: 'Type the workspace name exactly to confirm deletion',
+      }
     }
 
     try {
       await runWorkspaceAdminBatches(
         'delete',
-        { workspaceId, strategy, destinationId },
+        { workspaceId, strategy, destinationId, confirmName },
         onProgress
       )
       if (get().activeWorkspaceId === workspaceId) {

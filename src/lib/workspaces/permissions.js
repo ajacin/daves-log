@@ -3,14 +3,12 @@ import { WORKSPACE_VISIBILITY } from '../constants/workspaces'
 
 const unique = (values) => Array.from(new Set(values.filter(Boolean)))
 
-function userAccess(userId) {
+function userAccess(userId, { canDelete = true } = {}) {
   if (!userId || userId === 'system') return []
   const role = Role.user(userId)
-  return [
-    Permission.read(role),
-    Permission.update(role),
-    Permission.delete(role),
-  ]
+  const permissions = [Permission.read(role), Permission.update(role)]
+  if (canDelete) permissions.push(Permission.delete(role))
+  return permissions
 }
 
 function teamAccess(teamId) {
@@ -35,9 +33,16 @@ function usersAccess() {
 /**
  * Permissions for a workspace document. Only the owner can modify or delete
  * it; shared workspaces add team read; household workspaces add user read.
+ * Protected (Personal/Work) workspaces omit the owner's delete permission so
+ * row-level security rejects deletion even outside the app.
  */
-export function workspacePermissions({ ownerId, visibility, teamId } = {}) {
-  const permissions = userAccess(ownerId)
+export function workspacePermissions({
+  ownerId,
+  visibility,
+  teamId,
+  isProtected = false,
+} = {}) {
+  const permissions = userAccess(ownerId, { canDelete: !isProtected })
 
   if (visibility === WORKSPACE_VISIBILITY.SHARED && teamId) {
     permissions.push(Permission.read(Role.team(teamId)))

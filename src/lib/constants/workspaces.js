@@ -36,6 +36,29 @@ export function isPersonalWorkspaceId(id, userId) {
   return Boolean(id && userId) && id === personalWorkspaceId(userId)
 }
 
+/**
+ * Personal and Work are permanent fixtures of every account. They must never
+ * be deletable. ID matching is the reliable check; the name check catches a
+ * legacy/self-healed row that was created before the fixed ID existed.
+ */
+export function isProtectedWorkspace(workspace, userId) {
+  if (!workspace) return false
+
+  const id = typeof workspace === 'string' ? workspace : workspace.$id
+  const nameLower =
+    typeof workspace === 'string'
+      ? ''
+      : String(workspace.nameLower || workspace.name || '')
+          .trim()
+          .toLowerCase()
+
+  if (userId && (id === personalWorkspaceId(userId) || id === workWorkspaceId(userId))) {
+    return true
+  }
+
+  return nameLower === 'personal' || nameLower === 'work'
+}
+
 export function buildPersonalWorkspace(user) {
   const userId = user?.$id || ''
 

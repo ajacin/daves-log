@@ -1,6 +1,7 @@
 import { useWorkspaces } from '../../lib/context/workspaces'
 import { useUser } from '../../lib/context/user'
 import {
+  isProtectedWorkspace,
   isWorkspaceMigrationDone,
 } from '../../lib/constants/workspaces'
 import {
@@ -131,9 +132,11 @@ export function WorkspaceManageDialog({
               <RowButton onClick={() => onRename(workspace)}>Rename</RowButton>
               <RowButton onClick={() => onShare(workspace)}>Share</RowButton>
               <RowButton onClick={() => handleArchive(workspace)}>Archive</RowButton>
-              <RowButton tone="danger" onClick={() => onDelete(workspace)}>
-                Delete
-              </RowButton>
+              {!isProtectedWorkspace(workspace, currentUserId) && (
+                <RowButton tone="danger" onClick={() => onDelete(workspace)}>
+                  Delete
+                </RowButton>
+              )}
             </WorkspaceRow>
           ))}
         </section>
@@ -163,9 +166,11 @@ export function WorkspaceManageDialog({
                 <RowButton onClick={() => handleRestore(workspace)}>
                   Restore
                 </RowButton>
-                <RowButton tone="danger" onClick={() => onDelete(workspace)}>
-                  Delete
-                </RowButton>
+                {!isProtectedWorkspace(workspace, currentUserId) && (
+                  <RowButton tone="danger" onClick={() => onDelete(workspace)}>
+                    Delete
+                  </RowButton>
+                )}
               </WorkspaceRow>
             ))}
           </section>

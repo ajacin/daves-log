@@ -11,9 +11,31 @@ import {
   SHOPPING_WORKSPACE_ID,
   buildPersonalWorkspace,
   buildWorkWorkspace,
+  isProtectedWorkspace,
 } from '../constants/workspaces'
 
 const user = { $id: 'user-1', name: 'Test User', email: 'test@example.com' }
+
+describe('isProtectedWorkspace', () => {
+  it('protects the user-scoped Personal and Work workspaces', () => {
+    expect(isProtectedWorkspace(`personal_${user.$id}`, user.$id)).toBe(true)
+    expect(isProtectedWorkspace(`work_${user.$id}`, user.$id)).toBe(true)
+    expect(isProtectedWorkspace(`personal_other`, user.$id)).toBe(false)
+    expect(isProtectedWorkspace('workspace-custom', user.$id)).toBe(false)
+  })
+
+  it('protects legacy rows by reserved name', () => {
+    expect(isProtectedWorkspace({ $id: 'legacy', name: 'Personal' }, user.$id)).toBe(
+      true
+    )
+    expect(isProtectedWorkspace({ $id: 'legacy', name: 'Work' }, user.$id)).toBe(
+      true
+    )
+    expect(
+      isProtectedWorkspace({ $id: 'legacy', name: 'Interview prep' }, user.$id)
+    ).toBe(false)
+  })
+})
 
 describe('effectiveWorkspaceId', () => {
   it('prefers an explicit workspaceId', () => {

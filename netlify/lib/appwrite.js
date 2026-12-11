@@ -119,10 +119,12 @@ async function updateDocument(collectionId, documentId, data) {
 
 const unique = (values) => Array.from(new Set(values.filter(Boolean)));
 
-function userAccess(userId) {
+function userAccess(userId, { canDelete = true } = {}) {
   if (!userId || userId === "system") return [];
   const role = `user:${userId}`;
-  return [`read("${role}")`, `update("${role}")`, `delete("${role}")`];
+  const permissions = [`read("${role}")`, `update("${role}")`];
+  if (canDelete) permissions.push(`delete("${role}")`);
+  return permissions;
 }
 
 function teamAccess(teamId) {
@@ -135,8 +137,8 @@ function usersAccess() {
   return ['read("users")', 'update("users")', 'delete("users")'];
 }
 
-function workspacePermissions({ ownerId, visibility, teamId }) {
-  const permissions = userAccess(ownerId);
+function workspacePermissions({ ownerId, visibility, teamId, isProtected = false }) {
+  const permissions = userAccess(ownerId, { canDelete: !isProtected });
   if (visibility === VIS.SHARED && teamId) {
     permissions.push(`read("team:${teamId}")`);
   }
