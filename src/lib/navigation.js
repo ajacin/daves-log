@@ -2,6 +2,8 @@ import {
   faHouse,
   faListCheck,
   faShoppingCart,
+  faCakeCandles,
+  faCalendarDays,
   faBaby,
   faEllipsis,
   faChartLine,
@@ -48,6 +50,7 @@ export const bottomNavItems = [
     icon: faEllipsis,
     match: (pathname) =>
       pathname.startsWith('/dashboard/more') ||
+      pathname.startsWith('/dashboard/dates') ||
       pathname.startsWith('/dashboard/settings') ||
       pathname.startsWith('/dashboard/activities') ||
       pathname.startsWith('/dashboard/view-activities') ||
@@ -65,6 +68,14 @@ export const dashboardSections = [
     to: '/dashboard/ideas',
     icon: faListCheck,
     accent: 'text-blue-600 bg-blue-50'
+  },
+  {
+    id: 'dates',
+    title: 'Dates',
+    description: 'Birthdays, anniversaries, and reminders',
+    to: '/dashboard/dates',
+    icon: faCakeCandles,
+    accent: 'text-rose-600 bg-rose-50'
   },
   {
     id: 'shopping',
@@ -93,6 +104,13 @@ export const dashboardSections = [
 ]
 
 export const dashboardSecondaryLinks = [
+  {
+    id: 'dates',
+    title: 'Dates',
+    description: 'Birthdays and anniversaries',
+    to: '/dashboard/dates',
+    icon: faCalendarDays
+  },
   {
     id: 'settings',
     title: 'Settings',

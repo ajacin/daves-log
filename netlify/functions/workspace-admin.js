@@ -265,6 +265,30 @@ function workWorkspaceId(userId) {
   return `work_${userId}`;
 }
 
+/**
+ * Personal and Work are permanent fixtures of every account. They must never
+ * be deleted. Match the fixed user-scoped IDs, falling back to the reserved
+ * name for legacy rows that predate the fixed IDs.
+ */
+function isProtectedWorkspace(workspace, userId) {
+  if (!workspace) return false;
+
+  const id = typeof workspace === "string" ? workspace : workspace.$id;
+  const nameLower =
+    typeof workspace === "string"
+      ? ""
+      : String(workspace.nameLower || workspace.name || "").trim().toLowerCase();
+
+  if (
+    userId &&
+    (id === personalWorkspaceId(userId) || id === workWorkspaceId(userId))
+  ) {
+    return true;
+  }
+
+  return nameLower === "personal" || nameLower === "work";
+}
+
 function parseSharedWith(value) {
   try {
     const parsed = JSON.parse(value || "[]");
@@ -360,7 +384,13 @@ async function ensureWorkspace(workspaceId, data) {
       WORKSPACES,
       workspaceId,
       data,
-      workspacePermissions(data)
+      workspacePermissions({
+        ...data,
+        isProtected: isProtectedWorkspace(
+          { $id: workspaceId, ...data },
+          data.ownerId
+        ),
+      })
     );
   } catch (error) {
     if (!isConflict(error)) throw error;
@@ -755,6 +785,7 @@ async function handleShare(body, caller) {
       ownerId: workspace.ownerId,
       visibility: VIS.SHARED,
       teamId,
+      isProtected: isProtectedWorkspace(workspace, workspace.ownerId),
     })
   );
 
@@ -820,6 +851,7 @@ async function handleUnshare(body, caller) {
       ownerId: workspace.ownerId,
       visibility,
       teamId,
+      isProtected: isProtectedWorkspace(workspace, workspace.ownerId),
     })
   );
 
@@ -830,6 +862,7 @@ async function handleDelete(body, caller) {
   const workspaceId = String(body.workspaceId || "").trim();
   const strategy = String(body.strategy || "move");
   const destinationId = String(body.destinationId || "").trim();
+  const confirmName = String(body.confirmName ?? "");
 
   if (!workspaceId) throw httpError(400, "workspaceId is required");
   if (!["move", "delete-tasks"].includes(strategy)) {
@@ -844,8 +877,15 @@ async function handleDelete(body, caller) {
   if (workspace.isSystem) {
     throw httpError(400, "System workspaces cannot be deleted");
   }
-  if (workspaceId === personalWorkspaceId(caller.$id)) {
-    throw httpError(400, "Personal cannot be deleted");
+  if (isProtectedWorkspace(workspace, caller.$id)) {
+    throw httpError(400, `${workspace.name} cannot be deleted`);
+  }
+  // Typed confirmation is compared byte-for-byte: same case, same spaces.
+  if (confirmName !== workspace.name) {
+    throw httpError(
+      400,
+      "Type the workspace name exactly to confirm deletion"
+    );
   }
 
   let destination = null;

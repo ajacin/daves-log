@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useState, useRef, useMemo, useCallback } fr
 import { createPortal } from "react-dom";
 import { useUser } from "../lib/context/user";
 import { useIdeas } from "../lib/context/ideas";
+import { useDates } from "../lib/context/dates";
 import { AITaskGenerator } from "../components/tasks/AITaskGenerator";
 import { SeverityControl } from "../components/tasks/SeverityControl";
 import { ConfirmDialog } from "../components/common/ConfirmDialog";
@@ -19,8 +20,19 @@ import {
   filterTasksByWorkspace,
   getSelectableWorkspaces,
   getWorkspaceTagPool,
+  isArchivedWorkspace,
   isSelectableWorkspaceId,
 } from "../lib/workspaces/scope";
+import {
+  dismissEventTask,
+  materializeEventTasks,
+  readDismissedEventTasks,
+} from "../lib/dates/materialize";
+import {
+  formatDateOnly,
+  occurrenceDateForYear,
+  parseDateOnly,
+} from "../lib/utils/importantDates";
 import { WorkspaceSwitcher } from "../components/workspaces/WorkspaceSwitcher";
 import { WorkspacePicker } from "../components/workspaces/WorkspacePicker";
 import { WorkspaceSelect } from "../components/workspaces/WorkspaceSelect";
@@ -71,9 +83,10 @@ import {
   faTag,
   faLink,
   faExternalLinkAlt,
-  faListCheck
+  faListCheck,
+  faCakeCandles
 } from "@fortawesome/free-solid-svg-icons";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import toast from 'react-hot-toast';
 import React from "react";
 import confetti from 'canvas-confetti';
@@ -1289,6 +1302,7 @@ function TimelineColumn({
 export function Ideas() {
   const user = useUser();
   const ideas = useIdeas();
+  const dates = useDates();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const isMobileNav = useMobileNav();
@@ -1359,6 +1373,7 @@ export function Ideas() {
   const [newSubtaskText, setNewSubtaskText] = useState("");
   const [showRecurringInfo, setShowRecurringInfo] = useState(false);
   const [showMobileTools, setShowMobileTools] = useState(false);
+  const [datesBannerDismissed, setDatesBannerDismissed] = useState(false);
   
   // Debounce mechanism to prevent rapid-fire clicks
   const [processingTasks, setProcessingTasks] = useState(new Set());
@@ -1485,6 +1500,44 @@ export function Ideas() {
 
     initialize();
   }, [navigate, ideas, user]);
+
+  // Turn due Important Dates into ordinary wish tasks. The deterministic
+  // document ID + the materializer's in-flight guard make this safe under
+  // StrictMode, re-renders, and multiple tabs.
+  useEffect(() => {
+    if (!dates.isConfigured || dates.isLoading || ideas.isLoading) return;
+    if (!user.current || !dates.current?.length) return;
+
+    const workspaceState = useWorkspaces.getState();
+    const today = todayKey || formatDateOnly(new Date());
+
+    materializeEventTasks({
+      dates: dates.current,
+      tasks: ideas.current,
+      user: user.current,
+      today,
+      createTask: ideas.addAutoEventTask,
+      dismissed: readDismissedEventTasks(),
+      workspaceExists: (workspaceId) => {
+        const workspace = workspaceState.getWorkspace(workspaceId);
+        return Boolean(workspace) && !isArchivedWorkspace(workspace);
+      },
+    }).catch((error) => {
+      console.error("Could not materialize important-date tasks:", error);
+    });
+  }, [dates, ideas, user, todayKey]);
+
+  const todaysEventOccurrences = useMemo(() => {
+    const parsed = parseDateOnly(todayKey);
+    if (!parsed || !dates.current?.length) return [];
+
+    return dates.current
+      .map((event) => ({
+        event,
+        date: occurrenceDateForYear(event, parsed.y),
+      }))
+      .filter((item) => item.date === todayKey);
+  }, [dates, todayKey]);
 
   useEffect(() => {
     if (!showMobileTools) return;
@@ -2329,6 +2382,11 @@ export function Ideas() {
     setIsDeletingTask(false);
 
     if (success) {
+      // A deleted auto-generated wish task must not reappear on the next
+      // Tasks-page load; remember the occurrence on this device.
+      if (taskToDelete.eventId && taskToDelete.eventOccurrence) {
+        dismissEventTask(taskToDelete.eventId, taskToDelete.eventOccurrence);
+      }
       toast.success("Task deleted successfully!");
       setTaskToDelete(null);
     } else {
@@ -3276,6 +3334,38 @@ Rules:
           </button>
         </div>
       )}
+
+      {/* Important dates today — the wish prompt, without a notification system */}
+      {!datesBannerDismissed &&
+        todaysEventOccurrences.length > 0 &&
+        !dates.isLoading && (
+          <div className="flex flex-shrink-0 items-center gap-2 border-b border-amber-200 bg-amber-50 px-4 py-2">
+            <Link
+              to="/dashboard/dates"
+              className="flex min-w-0 flex-1 items-center gap-2 text-td-xs text-amber-900 hover:underline"
+            >
+              <FontAwesomeIcon icon={faCakeCandles} className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">
+                {todaysEventOccurrences
+                  .slice(0, 2)
+                  .map(({ event }) => event.personName || event.title)
+                  .join(" · ")}
+                {todaysEventOccurrences.length > 2
+                  ? ` · +${todaysEventOccurrences.length - 2} more`
+                  : ""}{" "}
+                — today
+              </span>
+            </Link>
+            <button
+              type="button"
+              onClick={() => setDatesBannerDismissed(true)}
+              aria-label="Dismiss today's dates"
+              className="shrink-0 rounded p-1 text-amber-800 hover:bg-amber-100"
+            >
+              <FontAwesomeIcon icon={faTimes} className="h-3 w-3" />
+            </button>
+          </div>
+        )}
 
       {/* Top Bar — mobile: title+search row + compact tools; md+: single row */}
       <div className="flex-shrink-0 bg-td-bg border-b border-td-border z-10 lg:sticky lg:top-0 pt-[max(0px,env(safe-area-inset-top))] lg:pt-0">

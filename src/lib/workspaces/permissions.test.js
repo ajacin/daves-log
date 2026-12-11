@@ -15,6 +15,16 @@ describe('workspacePermissions', () => {
     ])
   })
 
+  it('omits delete for protected Personal/Work workspaces', () => {
+    expect(
+      workspacePermissions({
+        ownerId: 'u1',
+        visibility: 'private',
+        isProtected: true,
+      })
+    ).toEqual(['read("user:u1")', 'update("user:u1")'])
+  })
+
   it('adds team read for shared workspaces', () => {
     const permissions = workspacePermissions({
       ownerId: 'u1',

@@ -4,18 +4,39 @@ import { FontAwesomeIcon } from '@fortawesome/react-fontawesome'
 import {
   faChevronRight,
   faCalendarDay,
+  faCakeCandles,
   faExclamationTriangle
 } from '@fortawesome/free-solid-svg-icons'
 import { useUser } from '../lib/context/user'
 import { useIdeas } from '../lib/context/ideas'
+import { useDates } from '../lib/context/dates'
 import { dashboardSections, dashboardSecondaryLinks } from '../lib/navigation'
 import { useMobileNav } from '../lib/hooks/useMobileNav'
 import { SHOPPING_WORKSPACE_ID } from '../lib/constants/workspaces'
 import { effectiveWorkspaceId } from '../lib/workspaces/scope'
+import {
+  EVENT_TYPE_COLORS,
+  addDays,
+  formatDateOnly,
+  nextOccurrence,
+  parseDateOnly,
+  relativeDayLabel
+} from '../lib/utils/importantDates'
+
+function formatUpcomingDate (dateKey) {
+  const parsed = parseDateOnly(dateKey)
+  if (!parsed) return dateKey
+  return new Date(parsed.y, parsed.m - 1, parsed.d).toLocaleDateString(undefined, {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric'
+  })
+}
 
 export function Dashboard () {
   const { current: user } = useUser()
   const ideas = useIdeas()
+  const dates = useDates()
   const isMobileNav = useMobileNav()
   const [greeting, setGreeting] = useState('')
 
@@ -70,6 +91,32 @@ export function Dashboard () {
     }
   }, [ideas])
 
+  const upcomingDates = useMemo(() => {
+    if (!dates.current?.length) return []
+
+    const todayKey = formatDateOnly(new Date())
+    const horizon = addDays(todayKey, 60)
+
+    return dates.current
+      .map((event) => ({
+        event,
+        occurrence: nextOccurrence(event, todayKey)
+      }))
+      .filter(
+        (item) => item.occurrence && item.occurrence.date <= horizon
+      )
+      .sort((a, b) => (a.occurrence.date < b.occurrence.date ? -1 : 1))
+      .slice(0, 3)
+  }, [dates])
+
+  const secondaryLinks = useMemo(
+    () =>
+      dashboardSecondaryLinks.filter(
+        (link) => !dashboardSections.some((section) => section.to === link.to)
+      ),
+    []
+  )
+
   const todayLabel = new Date().toLocaleDateString(undefined, {
     weekday: 'long',
     month: 'long',
@@ -115,6 +162,50 @@ export function Dashboard () {
             </Link>
           )}
         </div>
+      )}
+
+      {upcomingDates.length > 0 && (
+        <section className="px-4 pt-4">
+          <div className="mb-2 flex items-center justify-between gap-2">
+            <h2 className="text-td-xs font-medium uppercase tracking-wider text-td-faint">
+              Upcoming dates
+            </h2>
+            <Link
+              to="/dashboard/dates"
+              className="text-td-xs text-td-muted hover:text-td-text"
+            >
+              View all
+            </Link>
+          </div>
+          <ul className="divide-y divide-td-border border border-td-border">
+            {upcomingDates.map(({ event, occurrence }) => (
+              <li key={event.$id}>
+                <Link
+                  to="/dashboard/dates"
+                  className="flex items-center gap-3 px-3 py-2.5 hover:bg-td-hover"
+                >
+                  <span
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-td-hover"
+                    style={{ color: EVENT_TYPE_COLORS[event.eventType] || EVENT_TYPE_COLORS.custom }}
+                  >
+                    <FontAwesomeIcon icon={faCakeCandles} className="h-3.5 w-3.5" />
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-td-sm text-td-text">
+                      {event.personName || event.title}
+                    </span>
+                    <span className="block text-td-xs text-td-faint">
+                      {formatUpcomingDate(occurrence.date)}
+                    </span>
+                  </span>
+                  <span className="shrink-0 rounded-full bg-amber-50 px-2 py-0.5 text-td-xs text-amber-800">
+                    {relativeDayLabel(occurrence.date, formatDateOnly(new Date()))}
+                  </span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </section>
       )}
 
       <section className="px-4 py-5">
@@ -172,7 +263,7 @@ export function Dashboard () {
             More
           </h2>
           <ul className="divide-y divide-td-border border border-td-border">
-            {dashboardSecondaryLinks.map((item) => (
+            {secondaryLinks.map((item) => (
               <li key={item.id}>
                 <Link
                   to={item.to}

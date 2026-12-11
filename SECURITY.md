@@ -80,6 +80,19 @@ curl -X POST https://<site>/.netlify/functions/workspace-admin \
 It prunes every team member who is not the workspace owner or an explicitly
 shared user.
 
+### Workspace deletion
+
+- `Personal` and `Work` cannot be deleted. Their `Delete` action is hidden, the
+  workspace store and the `workspace-admin` function both reject the call, and
+  their Appwrite row permissions omit `delete(...)` for the owner (RLS).
+- Every other workspace requires typing its exact name — same case, same
+  spaces — before deletion. The client gates the button and `workspace-admin`
+  re-checks `confirmName` against the stored name.
+- Appwrite does not separate "update row" from "update row permissions", so an
+  owner with `update` access could re-grant `delete` through the raw API. RLS is
+  defense in depth; the server-side ownership and protection checks are the
+  authoritative boundary.
+
 ### Hosting and browser
 
 - `public/_headers` adds CSP, HSTS, frame denial, MIME sniffing protection,

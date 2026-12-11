@@ -31,6 +31,15 @@ export function Navbar({ setIsDrawerOpen }) {
               <Link
                 onClick={closeDrawer}
                 className="px-3 py-2 flex items-center text-xs uppercase font-bold leading-snug  hover:opacity-75"
+                to="/dashboard/dates"
+              >
+                <div className="text-lg">Dates</div>
+              </Link>
+            </li>
+            <li className="nav-item">
+              <Link
+                onClick={closeDrawer}
+                className="px-3 py-2 flex items-center text-xs uppercase font-bold leading-snug  hover:opacity-75"
                 to="/dashboard/shopping"
               >
                 <div className="text-lg">Shopping</div>
