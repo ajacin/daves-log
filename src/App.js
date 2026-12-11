@@ -5,6 +5,7 @@ import { Dashboard } from './pages/Dashboard';
 import { ViewActivities } from "./pages/ViewActivities";
 import { Activities } from "./pages/Activities";
 import { Ideas } from "./pages/Ideas";
+import { Dates } from "./pages/Dates";
 import { Automations } from "./pages/Automations";
 import { Invitees } from "./pages/Invitees";
 import { ActivityLog } from "./pages/ActivityLog";
@@ -18,6 +19,7 @@ import { useEffect } from "react";
 import { ProtectedLayout } from "./components/ProtectedLayout";
 import { UserProvider } from "./lib/context/user";
 import { IdeasProvider } from "./lib/context/ideas";
+import { DatesProvider } from "./lib/context/dates";
 import { BabyActivitiesProvider } from "./lib/context/activities";
 import { AutomationsProvider } from "./lib/context/automations";
 import { InviteesProvider } from "./lib/context/invitees";
@@ -28,6 +30,7 @@ function ProtectedRoutes() {
       <Routes>
         <Route index element={<Dashboard />} />
         <Route path="ideas" element={<Ideas />} />
+        <Route path="dates" element={<Dates />} />
         <Route path="activities" element={<Activities />} />
         <Route path="view-activities" element={<ViewActivities />} />
         <Route path="shopping" element={<ShoppingList />} />
@@ -72,7 +75,8 @@ function AppRoutes() {
 
   return (
     <IdeasProvider>
-      <BabyActivitiesProvider>
+      <DatesProvider>
+        <BabyActivitiesProvider>
         <AutomationsProvider>
           <InviteesProvider>
             <Routes>
@@ -83,7 +87,8 @@ function AppRoutes() {
             </Routes>
           </InviteesProvider>
         </AutomationsProvider>
-      </BabyActivitiesProvider>
+        </BabyActivitiesProvider>
+      </DatesProvider>
     </IdeasProvider>
   );
 }

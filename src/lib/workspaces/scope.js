@@ -65,6 +65,9 @@ export function filterTasksByWorkspace(tasks = [], activeId, workspaces = []) {
   return tasks.filter((task) => effectiveWorkspaceId(task) === activeId)
 }
 
+/** Workspace-name-neutral alias; dates and tasks share the same scoping rules. */
+export const filterByWorkspace = filterTasksByWorkspace
+
 export function getWorkspaceTagPool(tasks = []) {
   const tags = new Set()
   tasks.forEach((task) => {

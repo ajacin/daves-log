@@ -84,6 +84,12 @@ export function taskPermissions(workspace, fallbackOwnerId) {
   return userAccess(workspace.ownerId || fallbackOwnerId)
 }
 
+/**
+ * Important dates follow exactly the same row-level rules as tasks: private,
+ * shared, and household visibility all derive from the owning workspace.
+ */
+export const importantDatePermissions = taskPermissions
+
 export function workspaceUsesTeam(workspace) {
   return (
     workspace?.visibility === WORKSPACE_VISIBILITY.SHARED &&
