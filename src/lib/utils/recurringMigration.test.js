@@ -116,6 +116,48 @@ describe("recurring migration", () => {
     );
   });
 
+  test("does not activate a finished chain whose tasks are all completed", async () => {
+    appwrite.listDocuments.mockResolvedValue({
+      documents: [
+        {
+          $id: "doneRoot",
+          title: "Old daily habit",
+          recurrence: "daily",
+          completed: true,
+          dueDate: "2025-04-18",
+          $createdAt: "2025-04-18T06:00:00.000Z",
+          userId: "u1",
+          workspaceId: "ws1",
+        },
+        {
+          $id: "doneChild",
+          title: "Old daily habit",
+          recurrence: "daily",
+          completed: true,
+          dueDate: "2025-04-19",
+          $createdAt: "2025-04-18T07:00:00.000Z",
+          userId: "u1",
+          parentTaskId: "doneRoot",
+        },
+      ],
+    });
+
+    const summary = await migration.migrate();
+
+    expect(summary.dormant).toBe(1);
+    expect(summary.series).toBe(0);
+    expect(appwrite.updateDocument).not.toHaveBeenCalled();
+  });
+
+  test("recognizes scheduler-created occurrence ids", () => {
+    expect(
+      migration.isSchedulerOccurrence({ $id: "rabc123_20261209" })
+    ).toBe(true);
+    expect(
+      migration.isSchedulerOccurrence({ $id: "6801f02052b0a5f97650" })
+    ).toBe(false);
+  });
+
   test("reports duplicate occurrences without deleting anything", async () => {
     appwrite.listDocuments.mockResolvedValue({
       documents: [
