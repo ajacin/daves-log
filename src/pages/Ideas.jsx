@@ -41,6 +41,7 @@ import { WorkspaceManageDialog } from "../components/workspaces/WorkspaceManageD
 import { WorkspaceShareDialog } from "../components/workspaces/WorkspaceShareDialog";
 import { WorkspaceDeleteDialog } from "../components/workspaces/WorkspaceDeleteDialog";
 import { WorkspaceMigrationDialog } from "../components/workspaces/WorkspaceMigrationDialog";
+import { WorkspaceBoardDialog } from "../components/workspaces/WorkspaceBoardDialog";
 import {
   DEFAULT_SEVERITY,
   extractTagTokens,
@@ -49,6 +50,14 @@ import {
   normalizeSeverity,
 } from "../lib/utils/taskSyntax";
 import { getTaskBackgroundColor, normalizePaletteColor } from "../lib/utils/tagColors";
+import {
+  BOARD_MODES,
+  addDefaultsForColumn,
+  buildBoardColumns,
+  getPresetConfig,
+  movePatchForColumn,
+  resolveBoardConfig,
+} from "../lib/workspaces/boardTemplates";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import {
   faCheck,
@@ -942,7 +951,7 @@ function TaskItem({ task, onToggleComplete, onEdit, onDelete, onQuickDateUpdate,
                         type="button"
                         role="menuitem"
                         onClick={async () => {
-                          if (onMove) await onMove(task.$id, target.key, target.targetDate);
+                          if (onMove) await onMove(task.$id, target.key, target.targetDate, target.column);
                           closeMenu();
                         }}
                         className="flex w-full items-center px-8 py-2 text-left text-td-sm text-td-text hover:bg-td-hover"
@@ -1083,6 +1092,7 @@ function TimelineColumn({
   onAddTask,
   type,
   targetDate,
+  column = null,
   isToday = false,
   isOverdue = false,
   boardLayout = 'row',
@@ -1152,26 +1162,33 @@ function TimelineColumn({
       const data = JSON.parse(e.dataTransfer.getData('text/plain'));
       const { taskId } = data;
       if (onTaskDrop) {
-        await onTaskDrop(taskId, type, targetDate);
+        await onTaskDrop(taskId, type, targetDate, column);
       }
     } catch (error) {
       console.error('Error handling drop:', error);
     }
   };
 
+  const bucket = column?.bucket || type;
   const columnIcon = isOverdue
     ? faExclamationCircle
-    : type === 'today'
+    : bucket === 'today'
       ? faCalendarDay
-      : type === 'tomorrow'
+      : bucket === 'tomorrow'
         ? faCalendarPlus
-        : type === 'dayAfterTomorrow'
+        : bucket === 'dayAfterTomorrow'
           ? faCalendarAlt
-          : type === 'unscheduled'
+          : bucket === 'unscheduled'
             ? faInbox
-            : type === 'remainingWeek' || type === 'future'
+            : bucket === 'remainingWeek' || bucket === 'future' || bucket === 'nextWeek'
               ? faCalendarWeek
-              : faTag;
+              : bucket === 'overdue'
+                ? faExclamationCircle
+                : column?.done
+                  ? faCheck
+                  : column?.mode === BOARD_MODES.STATUS
+                    ? faListCheck
+                    : faTag;
 
   return (
     <div
@@ -1244,18 +1261,20 @@ function TimelineColumn({
                     <FontAwesomeIcon icon={faPlus} className="h-3 w-3 text-td-muted" />
                     Add task
                   </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setIsColumnMenuOpen(false);
-                      onToggleHideCompleted?.();
-                    }}
-                    className="flex w-full items-center gap-2 px-3 py-2 text-left text-td-sm text-td-text hover:bg-td-hover"
-                  >
-                    <FontAwesomeIcon icon={hideCompleted ? faEye : faEyeSlash} className="h-3 w-3 text-td-muted" />
-                    {hideCompleted ? 'Show completed' : 'Hide completed'}
-                  </button>
+                  {onToggleHideCompleted && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setIsColumnMenuOpen(false);
+                        onToggleHideCompleted();
+                      }}
+                      className="flex w-full items-center gap-2 px-3 py-2 text-left text-td-sm text-td-text hover:bg-td-hover"
+                    >
+                      <FontAwesomeIcon icon={hideCompleted ? faEye : faEyeSlash} className="h-3 w-3 text-td-muted" />
+                      {hideCompleted ? 'Show completed' : 'Hide completed'}
+                    </button>
+                  )}
                 </div>
               )}
             </div>
@@ -1320,10 +1339,24 @@ export function Ideas() {
       ? personalWorkspaceId(user.current.$id)
       : getCreationWorkspaceId());
 
+  const isAllWorkspaces = effectiveActiveWorkspaceId === ALL_WORKSPACES_ID;
+  const activeWorkspace = useMemo(
+    () => workspaces.find((workspace) => workspace.$id === effectiveActiveWorkspaceId) || null,
+    [workspaces, effectiveActiveWorkspaceId]
+  );
+  const boardConfig = useMemo(
+    () => (isAllWorkspaces
+      ? getPresetConfig('schedule')
+      : resolveBoardConfig(activeWorkspace)),
+    [isAllWorkspaces, activeWorkspace]
+  );
+  const boardMode = boardConfig.mode;
+
   // State
   const [isLoading, setIsLoading] = useState(true);
   const [workspaceDialog, setWorkspaceDialog] = useState(null);
   const [isManageOpen, setIsManageOpen] = useState(false);
+  const [boardTarget, setBoardTarget] = useState(null);
   const [shareTarget, setShareTarget] = useState(null);
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [isMigrationOpen, setIsMigrationOpen] = useState(false);
@@ -1673,24 +1706,6 @@ export function Ideas() {
     };
   }, [todayKey]);
 
-  const formatColumnHeader = useCallback((date, type) => {
-    const dayName = date.toLocaleDateString('en-US', { weekday: 'long' });
-    const monthDay = date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
-    
-    switch (type) {
-      case 'yesterday':
-        return { title: 'YESTERDAY', subtitle: `${dayName}, ${monthDay}` };
-      case 'today':
-        return { title: 'TODAY', subtitle: `${dayName}, ${monthDay}` };
-      case 'tomorrow':
-        return { title: 'TOMORROW', subtitle: `${dayName}, ${monthDay}` };
-      case 'dayAfterTomorrow':
-        return { title: dayName.toUpperCase(), subtitle: monthDay };
-      default:
-        return { title: dayName.toUpperCase(), subtitle: monthDay };
-    }
-  }, []);
-
   // Get unique users for filtering
   const uniqueUsers = useMemo(() => {
     return scopedTasks.reduce((acc, task) => {
@@ -1719,8 +1734,9 @@ export function Ideas() {
   const filteredTasks = useMemo(() => {
     let filtered = scopedTasks;
 
-    // Hide completed if enabled
-    if (hideCompleted) {
+    // Status templates show their Done column regardless of the day-board
+    // hide-completed preference.
+    if (boardMode !== BOARD_MODES.STATUS && hideCompleted) {
       filtered = filtered.filter(task => !task.completed);
     }
 
@@ -1786,7 +1802,7 @@ export function Ideas() {
     }
 
     return filtered;
-  }, [scopedTasks, hideCompleted, userFilter, timeFilter, searchQuery, selectedTags]);
+  }, [scopedTasks, boardMode, hideCompleted, userFilter, timeFilter, searchQuery, selectedTags]);
 
   // Get date periods
   const dateInfo = useMemo(() => getDateInfo(), [getDateInfo]);
@@ -1900,43 +1916,7 @@ export function Ideas() {
   // Get current columns for mobile navigation
   const currentColumns = useMemo(() => {
     if (viewMode === 'timeline') {
-      const todayHeader = formatColumnHeader(dateInfo.today, 'today');
-      const overdueCount = organizedTasks.overdue.length;
-      const sortedOverdue = [...organizedTasks.overdue].sort((a, b) => {
-        if (a.completed !== b.completed) return a.completed ? 1 : -1;
-        const aDate = parseDueDateToLocal(a.dueDate);
-        const bDate = parseDueDateToLocal(b.dueDate);
-        if (!aDate && !bDate) return 0;
-        if (!aDate) return 1;
-        if (!bDate) return -1;
-        return aDate - bDate;
-      });
-      const columns = [
-        {
-          key: 'today',
-          title: todayHeader.title,
-          subtitle: overdueCount
-            ? `${todayHeader.subtitle} · ${overdueCount} overdue`
-            : todayHeader.subtitle,
-          tasks: [...sortedOverdue, ...organizedTasks.today],
-          targetDate: dateInfo.today,
-          isToday: true,
-        },
-        { key: 'tomorrow', title: formatColumnHeader(dateInfo.tomorrow, 'tomorrow').title, subtitle: formatColumnHeader(dateInfo.tomorrow, 'tomorrow').subtitle, tasks: organizedTasks.tomorrow, targetDate: dateInfo.tomorrow },
-        { key: 'dayAfterTomorrow', title: formatColumnHeader(dateInfo.dayAfterTomorrow, 'dayAfterTomorrow').title, subtitle: formatColumnHeader(dateInfo.dayAfterTomorrow, 'dayAfterTomorrow').subtitle, tasks: organizedTasks.dayAfterTomorrow, targetDate: dateInfo.dayAfterTomorrow }
-      ];
-      
-      if (dateInfo.remainingWeekDays.length > 0) {
-        columns.push({ key: 'remainingWeek', title: 'THIS WEEK', subtitle: `${dateInfo.remainingWeekDays.length} days remaining`, tasks: organizedTasks.remainingWeek });
-      }
-      
-      if (organizedTasks.future.length > 0) {
-        columns.push({ key: 'future', title: 'FUTURE', subtitle: 'Scheduled later', tasks: organizedTasks.future });
-      }
-      
-      columns.push({ key: 'unscheduled', title: 'UNSCHEDULED', subtitle: 'No due date', tasks: organizedTasks.unscheduled });
-      
-      return columns;
+      return buildBoardColumns(filteredTasks, boardConfig, { dateInfo });
     } else if (viewMode === 'tags') {
       const columns = priorityTags.map(tag => ({
         key: tag,
@@ -1958,7 +1938,7 @@ export function Ideas() {
       return columns;
     }
     return [];
-  }, [viewMode, organizedTasks, dateInfo, formatColumnHeader, priorityTags]);
+  }, [viewMode, filteredTasks, boardConfig, dateInfo, organizedTasks, priorityTags]);
 
   // Keep the mobile column navigator in range when columns disappear.
   useEffect(() => {
@@ -1967,17 +1947,22 @@ export function Ideas() {
     );
   }, [currentColumns.length]);
 
-  // Columns offered by the card menu's "Move to" submenu. Only columns with a
-  // concrete target date (or Unscheduled) are actionable; tag columns and
-  // reminder-only columns are excluded.
+  // Columns offered by the card menu's "Move to" submenu. Status columns are
+  // always targets; date columns need a concrete target date (or be the
+  // Unscheduled bucket). Tag columns are excluded.
   const moveTargets = useMemo(() => (
     viewMode === 'timeline'
       ? currentColumns
-          .filter((column) => column.key === 'unscheduled' || column.targetDate instanceof Date)
+          .filter((column) =>
+            column.mode === BOARD_MODES.STATUS ||
+            column.bucket === 'unscheduled' ||
+            column.targetDate instanceof Date
+          )
           .map((column) => ({
             key: column.key,
             title: column.title,
             targetDate: column.targetDate,
+            column: column.column,
           }))
       : []
   ), [viewMode, currentColumns]);
@@ -2038,7 +2023,7 @@ export function Ideas() {
   }, [viewMode]);
 
   // Task actions
-  const handleAddTask = async (taskData, targetDate = null) => {
+  const handleAddTask = async (taskData, targetDate = null, column = null) => {
     let dueDate = taskData.dueDate;
     
     if (targetDate instanceof Date) {
@@ -2063,6 +2048,11 @@ export function Ideas() {
       (workspace) => workspace.$id === workspaceId
     )?.name;
 
+    const columnDefaults =
+      column?.mode === BOARD_MODES.STATUS
+        ? addDefaultsForColumn(column.column || column)
+        : {};
+
     const success = await ideas.add({
       ...taskData,
       workspaceId,
@@ -2071,6 +2061,7 @@ export function Ideas() {
       entryDate: new Date().toISOString(),
       userId: user.current.$id,
       userName: user.current.name,
+      ...columnDefaults,
     }, { source: 'manual' });
 
     if (success) {
@@ -2445,56 +2436,45 @@ export function Ideas() {
     }
   };
 
-  const handleTaskDrop = async (taskId, columnType, targetDate) => {
+  const handleTaskDrop = async (taskId, columnType, targetDate, columnDescriptor = null) => {
     const task = ideas.current.find(t => t.$id === taskId);
     if (!task) {
       console.error('Task not found:', taskId);
       return;
     }
 
-    let newDueDate = null;
+    const boardColumn = currentColumns.find((column) => column.key === columnType);
+    const descriptor = columnDescriptor || boardColumn?.column;
+    if (!descriptor) return;
 
-    // Prefer column targetDate (same source create uses) so drag/create stay aligned
-    if (columnType === 'unscheduled') {
-      newDueDate = null;
-    } else if (targetDate instanceof Date) {
-      newDueDate = toLocalDateString(targetDate);
-    } else if (typeof targetDate === 'string') {
-      newDueDate = targetDate.split('T')[0];
-    } else if (columnType === 'today') {
-      newDueDate = toLocalDateString(dateInfo.today);
-    } else if (columnType === 'tomorrow') {
-      newDueDate = toLocalDateString(dateInfo.tomorrow);
-    } else if (columnType === 'dayAfterTomorrow') {
-      newDueDate = toLocalDateString(dateInfo.dayAfterTomorrow);
-    } else if (columnType === 'overdue') {
-      newDueDate = toLocalDateString(dateInfo.yesterday);
-    } else {
-      // Columns without a specific target date (remainingWeek, future)
-      newDueDate = toLocalDateString(dateInfo.today);
-    }
-
-    const currentDatePart = task.dueDate ? task.dueDate.split('T')[0] : null;
-
-    // Don't update if the calendar day is the same (normalize ISO vs YYYY-MM-DD)
-    if (currentDatePart === newDueDate) {
+    // Moving to Done is completion: reuse the checkbox path so subtask gating,
+    // toasts, celebration, and recurring-task handling stay in one place.
+    if (descriptor.done) {
+      if (!task.completed) {
+        await handleToggleComplete(taskId);
+      }
       return;
     }
 
-    const success = await ideas.update(taskId, {
-      dueDate: newDueDate
-    }, { source: 'drag-drop', columnType });
+    const patch = movePatchForColumn(descriptor, { dateInfo });
+    if (!patch) return;
+
+    if (descriptor.mode === BOARD_MODES.STATUS) {
+      if (!task.completed && task.status === descriptor.status) return;
+    } else {
+      const currentDatePart = task.dueDate ? task.dueDate.split('T')[0] : null;
+      // Don't update if the calendar day is the same (normalize ISO vs YYYY-MM-DD)
+      if (currentDatePart === patch.dueDate) return;
+    }
+
+    const success = await ideas.update(taskId, patch, {
+      source: 'drag-drop',
+      columnType,
+    });
 
     if (success) {
-      const columnName = columnType === 'unscheduled' ? 'unscheduled' : 
-                        columnType === 'today' ? 'today' :
-                        columnType === 'tomorrow' ? 'tomorrow' :
-                        columnType === 'dayAfterTomorrow' ? 'day after tomorrow' :
-                        columnType === 'overdue' ? 'overdue' :
-                        columnType === 'remainingWeek' ? 'this week' :
-                        columnType === 'future' ? 'future' :
-                        'the selected date';
-      toast.success(`Task moved to ${columnName}!`);
+      const label = boardColumn?.column?.label || boardColumn?.title || columnType;
+      toast.success(`Task moved to ${String(label).toLowerCase()}!`);
     } else {
       toast.error("Failed to move task");
     }
@@ -3255,14 +3235,15 @@ Rules:
     setIsAIGenOpen(true);
   };
 
-  const renderBoardColumn = (column) => {
-    const getAddTaskHandler = () => {
-      if (column.isTag && column.tagName) {
-        return (taskData) => handleAddTask({ ...taskData, tags: [...(taskData.tags || []), column.tagName] });
-      }
-      return column.targetDate ? (taskData) => handleAddTask(taskData, column.targetDate) : handleAddTask;
-    };
+  const getColumnAddHandler = (column) => {
+    if (column.isTag && column.tagName) {
+      return (taskData) =>
+        handleAddTask({ ...taskData, tags: [...(taskData.tags || []), column.tagName] }, null, column);
+    }
+    return (taskData) => handleAddTask(taskData, column.targetDate ?? null, column);
+  };
 
+  const renderBoardColumn = (column) => {
     return (
       <TimelineColumn
         key={column.key}
@@ -3270,9 +3251,10 @@ Rules:
         title={column.title}
         subtitle={column.subtitle}
         tasks={column.tasks}
-        onAddTask={getAddTaskHandler()}
+        onAddTask={getColumnAddHandler(column)}
         type={column.key}
         targetDate={column.targetDate}
+        column={column.column}
         isToday={column.isToday}
         isOverdue={column.isOverdue}
         processingTasks={processingTasks}
@@ -3284,7 +3266,9 @@ Rules:
         onSetDate={handleSetTaskDate}
         onToggleSubtask={handleToggleSubtask}
         hideCompleted={hideCompleted}
-        onToggleHideCompleted={() => setHideCompleted(!hideCompleted)}
+        onToggleHideCompleted={
+          boardMode === BOARD_MODES.STATUS ? undefined : () => setHideCompleted(!hideCompleted)
+        }
         moveTargets={moveTargets}
         workspaceTargets={workspaceMoveTargets}
         onMoveToWorkspace={handleMoveToWorkspace}
@@ -3457,7 +3441,7 @@ Rules:
                 aria-expanded={showMobileTools}
                 aria-haspopup="menu"
                 className={`flex min-h-[44px] min-w-[44px] touch-manipulation items-center justify-center rounded-md text-td-sm ${
-                  showMobileTools || hideCompleted
+                  showMobileTools || (boardMode !== BOARD_MODES.STATUS && hideCompleted)
                     ? 'text-td-text font-medium'
                     : 'text-td-muted hover:text-td-text'
                 }`}
@@ -3484,7 +3468,7 @@ Rules:
                               : 'text-td-muted hover:bg-td-hover'
                           }`}
                         >
-                          {mode === 'timeline' ? 'Days' : mode}
+                          {mode === 'timeline' ? (boardMode === BOARD_MODES.STATUS ? 'Board' : 'Days') : mode}
                         </button>
                       ))}
                     </div>
@@ -3512,15 +3496,17 @@ Rules:
                     </button>
                   )}
 
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => setHideCompleted(!hideCompleted)}
-                    className="flex w-full items-center gap-2 px-3 py-2.5 text-left text-td-sm text-td-text hover:bg-td-hover"
-                  >
-                    <FontAwesomeIcon icon={hideCompleted ? faEyeSlash : faEye} className="h-3.5 w-3.5 text-td-muted" />
-                    {hideCompleted ? 'Show completed' : 'Hide completed'}
-                  </button>
+                  {boardMode !== BOARD_MODES.STATUS && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => setHideCompleted(!hideCompleted)}
+                      className="flex w-full items-center gap-2 px-3 py-2.5 text-left text-td-sm text-td-text hover:bg-td-hover"
+                    >
+                      <FontAwesomeIcon icon={hideCompleted ? faEyeSlash : faEye} className="h-3.5 w-3.5 text-td-muted" />
+                      {hideCompleted ? 'Show completed' : 'Hide completed'}
+                    </button>
+                  )}
                 </div>
               )}
             </div>
@@ -3562,7 +3548,7 @@ Rules:
                       : 'text-td-faint hover:text-td-muted'
                   }`}
                 >
-                  {mode}
+                  {mode === 'timeline' ? (boardMode === BOARD_MODES.STATUS ? 'Board' : 'Days') : mode}
                 </button>
               ))}
             </div>
@@ -3584,15 +3570,17 @@ Rules:
               )}
             </button>
 
-            <button
-              type="button"
-              onClick={() => setHideCompleted(!hideCompleted)}
-              className="flex min-h-0 min-w-[2.75rem] items-center justify-center rounded-md px-2 py-1.5 text-td-sm text-td-muted hover:bg-td-hover hover:text-td-text"
-              title={hideCompleted ? 'Show done' : 'Hide done'}
-              aria-label={hideCompleted ? 'Show completed tasks' : 'Hide completed tasks'}
-            >
-              <FontAwesomeIcon icon={hideCompleted ? faEyeSlash : faEye} className="h-3.5 w-3.5" />
-            </button>
+            {boardMode !== BOARD_MODES.STATUS && (
+              <button
+                type="button"
+                onClick={() => setHideCompleted(!hideCompleted)}
+                className="flex min-h-0 min-w-[2.75rem] items-center justify-center rounded-md px-2 py-1.5 text-td-sm text-td-muted hover:bg-td-hover hover:text-td-text"
+                title={hideCompleted ? 'Show done' : 'Hide done'}
+                aria-label={hideCompleted ? 'Show completed tasks' : 'Hide completed tasks'}
+              >
+                <FontAwesomeIcon icon={hideCompleted ? faEyeSlash : faEye} className="h-3.5 w-3.5" />
+              </button>
+            )}
 
             <button
               type="button"
@@ -3736,7 +3724,10 @@ Rules:
                         {currentColumns[currentColumnIndex]?.title}
                       </div>
                       <div className="text-td-xs text-td-faint">
-                        {currentColumns[currentColumnIndex]?.subtitle} · {currentColumns[currentColumnIndex]?.tasks?.length || 0} · {currentColumnIndex + 1}/{currentColumns.length}
+                        {currentColumns[currentColumnIndex]?.subtitle
+                          ? `${currentColumns[currentColumnIndex].subtitle} · `
+                          : ''}
+                        {currentColumns[currentColumnIndex]?.tasks?.length || 0} · {currentColumnIndex + 1}/{currentColumns.length}
                       </div>
                     </div>
 
@@ -3754,20 +3745,15 @@ Rules:
                     {(() => {
                       const column = currentColumns[currentColumnIndex];
                       if (!column) return null;
-                      const getAddTaskHandler = () => {
-                        if (column.isTag && column.tagName) {
-                          return (taskData) => handleAddTask({ ...taskData, tags: [...(taskData.tags || []), column.tagName] });
-                        }
-                        return column.targetDate ? (taskData) => handleAddTask(taskData, column.targetDate) : handleAddTask;
-                      };
                       return (
                         <TimelineColumn
                           title={column.title}
                           subtitle={column.subtitle}
                           tasks={column.tasks}
-                          onAddTask={getAddTaskHandler()}
+                          onAddTask={getColumnAddHandler(column)}
                           type={column.key}
                           targetDate={column.targetDate}
+                          column={column.column}
                           isToday={column.isToday}
                           isOverdue={column.isOverdue}
                           processingTasks={processingTasks}
@@ -3780,7 +3766,9 @@ Rules:
                           onSetDate={handleSetTaskDate}
                           onToggleSubtask={handleToggleSubtask}
                           hideCompleted={hideCompleted}
-                          onToggleHideCompleted={() => setHideCompleted(!hideCompleted)}
+                          onToggleHideCompleted={
+          boardMode === BOARD_MODES.STATUS ? undefined : () => setHideCompleted(!hideCompleted)
+        }
                           moveTargets={moveTargets}
                           workspaceTargets={workspaceMoveTargets}
                           onMoveToWorkspace={handleMoveToWorkspace}
@@ -4299,10 +4287,21 @@ Rules:
           setIsManageOpen(false);
           setDeleteTarget(workspace);
         }}
+        onBoard={(workspace) => {
+          setIsManageOpen(false);
+          setBoardTarget(workspace);
+        }}
         onMigrate={() => {
           setIsManageOpen(false);
           setIsMigrationOpen(true);
         }}
+      />
+
+      <WorkspaceBoardDialog
+        isOpen={Boolean(boardTarget)}
+        workspace={boardTarget}
+        onClose={() => setBoardTarget(null)}
+        onSaved={() => ideas.init()}
       />
 
       <WorkspaceShareDialog

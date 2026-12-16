@@ -27,6 +27,13 @@ import {
   runWorkspaceAdminBatches,
 } from '../api/workspaceAdmin'
 import { TAG_COLOR_PALETTE } from '../constants/tagPalette'
+import {
+  BOARD_TEMPLATE_IDS,
+  getPresetConfig,
+  isKnownBoardTemplate,
+  serializeBoardConfig,
+  validateBoardConfig,
+} from '../workspaces/boardTemplates'
 import { normalizePaletteColor } from '../utils/tagColors'
 
 const DATABASE_ID = process.env.REACT_APP_DATABASE_ID
@@ -237,7 +244,7 @@ export const useWorkspaces = create((set, get) => ({
     return personal?.$id || personalWorkspaceId(currentUserId)
   },
 
-  createWorkspace: async ({ name, color }) => {
+  createWorkspace: async ({ name, color, templateId = BOARD_TEMPLATE_IDS.SCHEDULE }) => {
     const { currentUser, currentUserId, workspaces } = get()
     if (!currentUser || !currentUserId) {
       return { ok: false, error: 'Not signed in' }
@@ -260,6 +267,11 @@ export const useWorkspaces = create((set, get) => ({
       TAG_COLOR_PALETTE[0]?.value ||
       '#2563eb'
 
+    const resolvedTemplate = isKnownBoardTemplate(templateId)
+      ? templateId
+      : BOARD_TEMPLATE_IDS.SCHEDULE
+    const boardConfig = getPresetConfig(resolvedTemplate)
+
     try {
       const { databases, ID } = await import('../appwrite')
       const data = {
@@ -274,6 +286,8 @@ export const useWorkspaces = create((set, get) => ({
         color: paletteColor,
         sortOrder: workspaces.length,
         isSystem: false,
+        boardTemplate: resolvedTemplate,
+        boardConfig: serializeBoardConfig(boardConfig),
       }
 
       const created = await databases.createDocument(
@@ -332,6 +346,48 @@ export const useWorkspaces = create((set, get) => ({
       return { ok: true, workspace: updated }
     } catch (error) {
       return { ok: false, error: error.message || 'Could not rename workspace' }
+    }
+  },
+
+  updateWorkspaceBoard: async (workspaceId, { boardTemplate, boardConfig }) => {
+    const { currentUserId, workspaces } = get()
+    const workspace = workspaces.find((item) => item.$id === workspaceId)
+    if (!canManageWorkspace(workspace, currentUserId)) {
+      return { ok: false, error: 'Only the owner can change this board' }
+    }
+
+    const validation = validateBoardConfig(boardConfig)
+    if (!validation.ok) {
+      return { ok: false, error: validation.error || 'Invalid board setup' }
+    }
+
+    const resolvedTemplate =
+      boardTemplate === BOARD_TEMPLATE_IDS.CUSTOM ||
+      isKnownBoardTemplate(boardTemplate)
+        ? boardTemplate
+        : BOARD_TEMPLATE_IDS.CUSTOM
+
+    try {
+      const { databases } = await import('../appwrite')
+      const updated = await databases.updateDocument(
+        DATABASE_ID,
+        COLLECTION_ID,
+        workspaceId,
+        {
+          boardTemplate: resolvedTemplate,
+          boardConfig: serializeBoardConfig(validation.config),
+        }
+      )
+      set({
+        workspaces: sortWorkspaces(
+          workspaces.map((item) =>
+            item.$id === workspaceId ? { ...item, ...updated } : item
+          )
+        ),
+      })
+      return { ok: true, workspace: { ...workspace, ...updated } }
+    } catch (error) {
+      return { ok: false, error: error.message || 'Could not save board setup' }
     }
   },
 
