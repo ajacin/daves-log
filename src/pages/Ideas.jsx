@@ -157,6 +157,28 @@ const parseDueDateToLocal = (dueDateStr) => {
   }
 };
 
+const RECURRENCE_LABELS = {
+  daily: 'Daily',
+  weekly: 'Weekly',
+  biweekly: 'Bi-weekly',
+  monthly: 'Monthly',
+  quarterly: 'Quarterly',
+  yearly: 'Yearly',
+};
+
+// Compact frequency indicator shown beside the repeat icon on task cards.
+const getRecurrenceIndicator = (recurrence) => {
+  switch (recurrence) {
+    case 'daily': return 'D';
+    case 'weekly': return 'W';
+    case 'biweekly': return 'B';
+    case 'monthly': return 'M';
+    case 'quarterly': return 'Q';
+    case 'yearly': return 'Y';
+    default: return '';
+  }
+};
+
 // Helper function for text rendering with links
 const renderTextWithLinks = (text) => {
   if (!text) return '';
@@ -752,7 +774,7 @@ function TaskItem({ task, onToggleComplete, onEdit, onDelete, onQuickDateUpdate,
           {task.title}
         </p>
 
-        {(task.dueDate || (task.tags && task.tags.length > 0)) && (
+        {(task.dueDate || task.recurrence || (task.tags && task.tags.length > 0)) && (
           <div className={`mt-2 flex items-center gap-1.5 ${isExpanded ? 'flex-wrap' : 'flex-nowrap overflow-hidden'}`}>
             {task.dueDate && (
               <span
@@ -768,9 +790,23 @@ function TaskItem({ task, onToggleComplete, onEdit, onDelete, onQuickDateUpdate,
                   aria-hidden
                 />
                 <span className="whitespace-nowrap">{dateLabel}</span>
-                {task.recurrence && <FontAwesomeIcon icon={faSync} className="h-2 w-2" aria-hidden />}
               </span>
             )}
+
+            {task.recurrence && (() => {
+              const recurrenceLabel = RECURRENCE_LABELS[task.recurrence] || task.recurrence;
+              const recurrenceIndicator = getRecurrenceIndicator(task.recurrence);
+              return (
+                <span
+                  title={`Recurring (${recurrenceLabel})`}
+                  aria-label={`Recurring ${recurrenceLabel}`}
+                  className="inline-flex shrink-0 items-center gap-0.5 rounded-md border border-td-border bg-white/70 px-1.5 py-1 text-[10px] font-semibold uppercase text-td-muted"
+                >
+                  <FontAwesomeIcon icon={faSync} className="h-2 w-2" aria-hidden />
+                  {recurrenceIndicator && <span aria-hidden>{recurrenceIndicator}</span>}
+                </span>
+              );
+            })()}
 
             {!isExpanded && task.tags && task.tags.length > 0 && (() => {
               const firstTag = task.tags[0];
