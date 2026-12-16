@@ -8,6 +8,10 @@ import { normalizeSeverity } from "../utils/taskSyntax";
 import { ALL_WORKSPACES_ID, personalWorkspaceId } from "../constants/workspaces";
 import { effectiveWorkspaceId } from "../workspaces/scope";
 import { taskPermissions } from "../workspaces/permissions";
+import {
+  BOARD_MODES,
+  resolveBoardConfig,
+} from "../workspaces/boardTemplates";
 
 export const DATABASE_ID = process.env.REACT_APP_DATABASE_ID; // Replace with your database ID
 export const COLLECTION_ID = process.env.REACT_APP_COLLECTION_ID_IDEAS_TRACKER;
@@ -181,17 +185,30 @@ export function IdeasProvider(props) {
 
       setHasPermission(true);
 
-      // Keep incomplete tasks, plus completed tasks completed today. A missing
-      // completedAt must not fall back to $updatedAt: migration and edits bump
-      // $updatedAt and would otherwise resurface old completed tasks.
+      // Keep incomplete tasks, plus completed tasks completed today. Status
+      // templates also keep recent Done history (30 days) so their Done column
+      // has more than one day of cards. A missing completedAt must not fall
+      // back to $updatedAt: migration and edits bump $updatedAt and would
+      // otherwise resurface old completed tasks.
+      const workspaceState = useWorkspaces.getState();
+      const statusHistoryCutoff = new Date(today);
+      statusHistoryCutoff.setDate(statusHistoryCutoff.getDate() - 30);
+
       const filteredTasks = allTasks.filter((task) => {
         if (!task.completed) return true;
         if (!task.completedAt) return false;
 
         const completionDate = new Date(task.completedAt);
-        return (
-          !Number.isNaN(completionDate.getTime()) && completionDate >= today
+        if (Number.isNaN(completionDate.getTime())) return false;
+        if (completionDate >= today) return true;
+
+        const workspace = workspaceState.getWorkspace(
+          effectiveWorkspaceId(task)
         );
+        if (resolveBoardConfig(workspace).mode !== BOARD_MODES.STATUS) {
+          return false;
+        }
+        return completionDate >= statusHistoryCutoff;
       });
 
       const sortedTasks = filteredTasks.sort(
@@ -237,6 +254,7 @@ export function IdeasProvider(props) {
         workspaceId,
         tags: idea.tags || [],
         completed: idea.completed || false,
+        status: idea.status || null,
         dueDate: idea.dueDate || null,
         recurrence: idea.recurrence || null,
         subtasks: idea.subtasks || null,
@@ -317,6 +335,7 @@ export function IdeasProvider(props) {
         completed: false,
         completedAt: null,
         dueDate: draft.dueDate || null,
+        status: draft.status || null,
         recurrence: null,
         subtasks: draft.subtasks || null,
         severity: normalizeSeverity(draft.severity),
@@ -518,6 +537,7 @@ export function IdeasProvider(props) {
         tags: tagsWithRecurring,
         dueDate: toLocalDateString(nextDueDate),
         completed: false,
+        status: null,
         recurrence: completedTask.recurrence,
         severity: normalizeSeverity(completedTask.severity),
         workspaceId: effectiveWorkspaceId(completedTask),

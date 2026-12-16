@@ -190,6 +190,7 @@ function buildOccurrenceData(root, scheduledFor) {
     dueDate: scheduledFor,
     completed: false,
     completedAt: null,
+    status: null,
     recurrence: root.recurrence,
     severity: normalizeSeverity(root.severity),
     workspaceId: root.workspaceId,

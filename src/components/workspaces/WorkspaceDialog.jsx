@@ -1,6 +1,10 @@
 import { useEffect, useState } from 'react'
 import { useWorkspaces } from '../../lib/context/workspaces'
 import { TAG_COLOR_PALETTE } from '../../lib/constants/tagPalette'
+import {
+  BOARD_TEMPLATE_IDS,
+  BOARD_TEMPLATES,
+} from '../../lib/workspaces/boardTemplates'
 import { WorkspaceModal } from './WorkspaceModal'
 
 export function WorkspaceDialog({
@@ -16,6 +20,7 @@ export function WorkspaceDialog({
 
   const [name, setName] = useState('')
   const [color, setColor] = useState(TAG_COLOR_PALETTE[0].value)
+  const [templateId, setTemplateId] = useState(BOARD_TEMPLATE_IDS.SCHEDULE)
   const [error, setError] = useState('')
   const [isSaving, setIsSaving] = useState(false)
 
@@ -23,6 +28,7 @@ export function WorkspaceDialog({
     if (!isOpen) return
     setName(mode === 'rename' ? workspace?.name || '' : '')
     setColor(workspace?.color || TAG_COLOR_PALETTE[0].value)
+    setTemplateId(BOARD_TEMPLATE_IDS.SCHEDULE)
     setError('')
     setIsSaving(false)
   }, [isOpen, mode, workspace])
@@ -40,7 +46,7 @@ export function WorkspaceDialog({
 
     const result = isRename
       ? await renameWorkspace(workspace.$id, name)
-      : await createWorkspace({ name, color })
+      : await createWorkspace({ name, color, templateId })
 
     setIsSaving(false)
 
@@ -100,6 +106,37 @@ export function WorkspaceDialog({
             className="min-h-[44px] w-full rounded-md border border-td-border bg-white px-3 text-td-sm text-td-text focus:outline-none focus:ring-2 focus:ring-td-border-strong"
           />
         </label>
+
+        {!isRename && (
+          <div>
+            <span className="mb-2 block text-td-xs text-td-muted">Board template</span>
+            <div className="space-y-2">
+              {BOARD_TEMPLATES.map((template) => {
+                const selected = templateId === template.id
+                return (
+                  <button
+                    key={template.id}
+                    type="button"
+                    onClick={() => setTemplateId(template.id)}
+                    aria-pressed={selected}
+                    className={`block w-full rounded-md border px-3 py-2.5 text-left transition-colors ${
+                      selected
+                        ? 'border-td-text bg-td-hover'
+                        : 'border-td-border hover:bg-td-hover'
+                    }`}
+                  >
+                    <span className="block text-td-sm font-medium text-td-text">
+                      {template.name}
+                    </span>
+                    <span className="mt-0.5 block text-td-xs text-td-muted">
+                      {template.description}
+                    </span>
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+        )}
 
         <div>
           <span className="mb-2 block text-td-xs text-td-muted">Color</span>

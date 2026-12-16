@@ -157,6 +157,102 @@ describe('workspace store', () => {
       }),
       expect.arrayContaining(['read("user:user-1")'])
     )
+    expect(databases.createDocument.mock.calls[0][3]).toEqual(
+      expect.objectContaining({
+        boardTemplate: 'schedule',
+      })
+    )
+  })
+
+  it('creates a workspace with the selected status template', async () => {
+    seedStore()
+    const { databases } = require('../appwrite')
+    databases.createDocument.mockImplementation(
+      async (db, collection, id, data) => ({ $id: id, ...data })
+    )
+
+    const result = await useWorkspaces.getState().createWorkspace({
+      name: 'Side project',
+      color: '#2563eb',
+      templateId: 'kanban',
+    })
+
+    expect(result.ok).toBe(true)
+    const data = databases.createDocument.mock.calls[0][3]
+    expect(data.boardTemplate).toBe('kanban')
+    const config = JSON.parse(data.boardConfig)
+    expect(config.mode).toBe('status')
+    expect(config.columns.map((column) => column.label)).toEqual([
+      'To do',
+      'Doing',
+      'Done',
+    ])
+  })
+
+  it('updates a board template for the owner only', async () => {
+    seedStore()
+    const { databases } = require('../appwrite')
+    databases.updateDocument.mockImplementation(
+      async (db, collection, id, data) => ({ $id: id, ...data })
+    )
+
+    const result = await useWorkspaces.getState().updateWorkspaceBoard(
+      personal.$id,
+      {
+        boardTemplate: 'simple',
+        boardConfig: {
+          mode: 'date',
+          columns: [
+            { id: 'today', label: 'Today', bucket: 'today' },
+            { id: 'unscheduled', label: 'Unscheduled', bucket: 'unscheduled' },
+          ],
+        },
+      }
+    )
+
+    expect(result.ok).toBe(true)
+    expect(databases.updateDocument).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.any(String),
+      personal.$id,
+      expect.objectContaining({
+        boardTemplate: 'simple',
+        boardConfig: expect.any(String),
+      })
+    )
+    expect(
+      useWorkspaces.getState().workspaces.find((item) => item.$id === personal.$id)
+        .boardConfig
+    ).toContain('"today"')
+  })
+
+  it('rejects board updates from non-owners and invalid configs', async () => {
+    const shared = {
+      ...custom,
+      ownerId: 'someone-else',
+    }
+    seedStore({ workspaces: [personal, work, shared] })
+
+    const notOwner = await useWorkspaces.getState().updateWorkspaceBoard(
+      shared.$id,
+      {
+        boardTemplate: 'schedule',
+        boardConfig: { mode: 'date', columns: [{ bucket: 'today' }] },
+      }
+    )
+    expect(notOwner.ok).toBe(false)
+
+    const invalid = await useWorkspaces.getState().updateWorkspaceBoard(
+      personal.$id,
+      {
+        boardTemplate: 'schedule',
+        boardConfig: {
+          mode: 'date',
+          columns: [{ id: 'today', label: 'Today', bucket: 'today' }],
+        },
+      }
+    )
+    expect(invalid.ok).toBe(false)
   })
 
   it('rejects duplicate names for the same owner', async () => {

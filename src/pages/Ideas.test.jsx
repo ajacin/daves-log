@@ -9,6 +9,7 @@ import {
   buildPersonalWorkspace,
   buildWorkWorkspace,
 } from '../lib/constants/workspaces';
+import { getPresetConfig, serializeBoardConfig } from '../lib/workspaces/boardTemplates';
 
 // ── Mocks ──────────────────────────────────────────────────────────────────────
 
@@ -1071,5 +1072,133 @@ describe('Task card metadata', () => {
 
     const link = within(card).getByText('codesignal.com').closest('a');
     expect(link).toHaveAttribute('href', 'https://codesignal.com/learn/path');
+  });
+});
+
+
+// ── 11. Configurable workspace board templates ──────────────────────────────
+
+describe('Workspace board templates', () => {
+  function useTemplate(templateId) {
+    const user = useWorkspaces.getState().currentUser;
+    const personal = buildPersonalWorkspace(user);
+    const workspace = {
+      ...personal,
+      boardTemplate: templateId,
+      boardConfig: serializeBoardConfig(getPresetConfig(templateId)),
+    };
+    useWorkspaces.setState({
+      workspaces: [workspace, buildWorkWorkspace(user)],
+      activeWorkspaceId: workspace.$id,
+      lastConcreteWorkspaceId: workspace.$id,
+    });
+  }
+
+  it('renders status columns and routes tasks by status and completion', async () => {
+    useTemplate('kanban');
+    mockIdeasData = [
+      makeTask({ $id: 's-todo', title: 'Todo Task', dueDate: null, status: null }),
+      makeTask({ $id: 's-doing', title: 'Doing Task', dueDate: null, status: 'doing' }),
+      makeTask({
+        $id: 's-done',
+        title: 'Done Task',
+        dueDate: null,
+        status: 'doing',
+        completed: true,
+        completedAt: new Date().toISOString(),
+      }),
+    ];
+
+    render(<Ideas />);
+    await waitFor(() => {
+      expect(screen.queryByText('Loading…')).not.toBeInTheDocument();
+    });
+
+    const todo = getDesktopColumn('TO DO');
+    const doing = getDesktopColumn('DOING');
+    const done = getDesktopColumn('DONE');
+
+    expect(todo).not.toBeNull();
+    expect(doing).not.toBeNull();
+    expect(done).not.toBeNull();
+    expect(within(todo).getByText('Todo Task')).toBeInTheDocument();
+    expect(within(doing).getByText('Doing Task')).toBeInTheDocument();
+    expect(within(done).getByText('Done Task')).toBeInTheDocument();
+    // Status boards show Done unconditionally.
+    expect(screen.queryByTitle('Show done')).not.toBeInTheDocument();
+  });
+
+  it('moves cards between status columns by updating status', async () => {
+    useTemplate('kanban');
+    mockIdeasData = [
+      makeTask({ $id: 'move-status', title: 'Move Status', dueDate: null, status: 'todo' }),
+    ];
+
+    render(<Ideas />);
+    await waitFor(() => {
+      expect(screen.queryByText('Loading…')).not.toBeInTheDocument();
+    });
+
+    const card = getCard('Move Status');
+    fireEvent.click(within(card).getByRole('button', { name: 'Actions for Move Status' }));
+    const menu = screen.getByRole('menu', { name: 'Actions for Move Status' });
+    fireEvent.click(within(menu).getByRole('menuitem', { name: /Move to/ }));
+    fireEvent.click(within(menu).getByText('DOING'));
+
+    await waitFor(() => {
+      expect(mockUpdate).toHaveBeenCalledWith(
+        'move-status',
+        { completed: false, completedAt: null, status: 'doing' },
+        expect.anything()
+      );
+    });
+  });
+
+  it('moving to Done uses the completion path', async () => {
+    useTemplate('kanban');
+    mockIdeasData = [
+      makeTask({ $id: 'move-done', title: 'Move Done', dueDate: null, status: 'todo' }),
+    ];
+
+    render(<Ideas />);
+    await waitFor(() => {
+      expect(screen.queryByText('Loading…')).not.toBeInTheDocument();
+    });
+
+    const card = getCard('Move Done');
+    fireEvent.click(within(card).getByRole('button', { name: 'Actions for Move Done' }));
+    const menu = screen.getByRole('menu', { name: 'Actions for Move Done' });
+    fireEvent.click(within(menu).getByRole('menuitem', { name: /Move to/ }));
+    fireEvent.click(within(menu).getByText('DONE'));
+
+    await waitFor(() => {
+      expect(mockToggleComplete).toHaveBeenCalledWith('move-done');
+    });
+  });
+
+  it('quick-adding into a status column sets its status', async () => {
+    useTemplate('kanban');
+    mockIdeasData = [];
+
+    render(<Ideas />);
+    await waitFor(() => {
+      expect(screen.queryByText('Loading…')).not.toBeInTheDocument();
+    });
+
+    const doing = getDesktopColumn('DOING');
+    const input = within(doing).getByPlaceholderText('Add a task…');
+    fireEvent.change(input, { target: { value: 'New doing task' } });
+    fireEvent.keyDown(input, { key: 'Enter', code: 'Enter' });
+
+    await waitFor(() => {
+      expect(mockAdd).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: 'New doing task',
+          status: 'doing',
+          completed: false,
+        }),
+        expect.anything()
+      );
+    });
   });
 });

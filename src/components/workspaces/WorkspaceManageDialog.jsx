@@ -63,6 +63,7 @@ export function WorkspaceManageDialog({
   onRename,
   onShare,
   onDelete,
+  onBoard,
   onMigrate,
 }) {
   const workspaces = useWorkspaces((state) => state.workspaces)
@@ -130,6 +131,7 @@ export function WorkspaceManageDialog({
           {ownedActive.map((workspace) => (
             <WorkspaceRow key={workspace.$id} workspace={workspace}>
               <RowButton onClick={() => onRename(workspace)}>Rename</RowButton>
+              <RowButton onClick={() => onBoard?.(workspace)}>Board</RowButton>
               <RowButton onClick={() => onShare(workspace)}>Share</RowButton>
               <RowButton onClick={() => handleArchive(workspace)}>Archive</RowButton>
               {!isProtectedWorkspace(workspace, currentUserId) && (
