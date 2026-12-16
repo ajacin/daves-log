@@ -32,6 +32,14 @@ const FALLBACK_TIMEZONE = isValidTimezone(DEFAULT_TIMEZONE)
 const PAGE_SIZE = 100;
 const MAX_TASKS = 5000;
 const DUPLICATE_LOG_LIMIT = 20;
+// Scheduler-created occurrences have deterministic IDs shaped like
+// r{seriesId}_{YYYYMMDD} (or r{hash}_{YYYYMMDD}); legacy client tasks use
+// random Appwrite IDs without an underscore date suffix.
+const SCHEDULER_OCCURRENCE_ID = /^r[a-zA-Z0-9][a-zA-Z0-9._-]*_\d{8}$/;
+
+function isSchedulerOccurrence(task) {
+  return SCHEDULER_OCCURRENCE_ID.test(task?.$id || "");
+}
 
 function safeEqual(a, b) {
   const left = Buffer.from(String(a));
@@ -103,6 +111,7 @@ async function migrate() {
     updatedOccurrences: 0,
     skipped: 0,
     failures: 0,
+    dormant: 0,
     duplicates: [],
   };
 
@@ -129,6 +138,22 @@ async function migrate() {
       root.recurrence || members.find((member) => member.recurrence)?.recurrence;
     if (!isRecurrenceRule(recurrence)) {
       summary.skipped += 1;
+      continue;
+    }
+
+    // Under the legacy client, completing an occurrence immediately created
+    // the next one, so a live series always ended in an incomplete task. A
+    // chain whose latest members are all completed has ended; activating it
+    // would make the scheduler resurrect completed tasks as new open
+    // occurrences. Leave unmigrated dormant series alone.
+    const legacyMembers = members.filter((member) => !isSchedulerOccurrence(member));
+    const alreadyMigrated =
+      root.seriesId === rootId ||
+      root.scheduledFor ||
+      normalizeDateOnly(root.nextDueFor) ||
+      root.isSeriesRoot === true;
+    if (!alreadyMigrated && !legacyMembers.some((member) => !member.completed)) {
+      summary.dormant += 1;
       continue;
     }
 
@@ -263,4 +288,10 @@ exports.handler = async (event) => {
   }
 };
 
-exports.__test = { rootIdFor, latestDate, safeEqual, migrate };
+exports.__test = {
+  rootIdFor,
+  latestDate,
+  safeEqual,
+  isSchedulerOccurrence,
+  migrate,
+};

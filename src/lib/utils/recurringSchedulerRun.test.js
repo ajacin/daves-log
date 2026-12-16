@@ -44,11 +44,12 @@ function root(overrides = {}) {
     nextDueFor: "2026-12-08",
     isSeriesRoot: true,
     active: true,
+    completed: true,
     ...overrides,
   };
 }
 
-function mockList({ due, uninitialized = [] }) {
+function mockList({ due, uninitialized = [], open = [] }) {
   appwrite.listDocuments.mockImplementation(
     (collectionId, queries) => {
       if (collectionId === "workspaces") {
@@ -59,6 +60,9 @@ function mockList({ due, uninitialized = [] }) {
       }
       if (queries.some((q) => q.startsWith("lessThanEqual"))) {
         return Promise.resolve({ documents: due });
+      }
+      if (queries.some((q) => q.startsWith('equal("completed"'))) {
+        return Promise.resolve({ documents: open });
       }
       return Promise.resolve({ documents: [] });
     }
@@ -184,6 +188,45 @@ describe("recurring scheduler run", () => {
       "ideas",
       "root1",
       { nextDueFor: "2026-12-09" }
+    );
+  });
+
+  test("waits while the root occurrence itself is still open", async () => {
+    mockList({
+      due: [root({ completed: false, nextDueFor: "2026-12-08" })],
+    });
+
+    const summary = await scheduler.run(
+      new Date("2026-12-09T12:00:00.000Z")
+    );
+
+    expect(summary.created).toBe(0);
+    expect(summary.blocked).toBe(1);
+    expect(appwrite.createDocument).not.toHaveBeenCalled();
+    expect(appwrite.updateDocument).toHaveBeenCalledWith(
+      "ideas",
+      "root1",
+      { nextDueFor: "2026-12-10" }
+    );
+  });
+
+  test("waits while an earlier occurrence is still open and skips missed dates", async () => {
+    mockList({
+      due: [root()],
+      open: [{ $id: "69999999999999999999", completed: false }],
+    });
+
+    const summary = await scheduler.run(
+      new Date("2026-12-09T12:00:00.000Z")
+    );
+
+    expect(summary.created).toBe(0);
+    expect(summary.blocked).toBe(1);
+    expect(appwrite.createDocument).not.toHaveBeenCalled();
+    expect(appwrite.updateDocument).toHaveBeenCalledWith(
+      "ideas",
+      "root1",
+      { nextDueFor: "2026-12-10" }
     );
   });
 });

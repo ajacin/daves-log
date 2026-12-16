@@ -201,6 +201,23 @@ function buildOccurrenceData(root, scheduledFor) {
   };
 }
 
+/**
+ * A series should never have more than one open occurrence waiting for the
+ * user. If the root or any occurrence it spawned is still incomplete, the
+ * series is paused until the user completes it; generating another one just
+ * stacks uncompleted copies of the same task on the board.
+ */
+async function hasOpenOccurrence(root) {
+  if (!root.completed) return true;
+
+  const page = await appwrite.listDocuments(appwrite.ideasCollectionId, [
+    query.equal("seriesId", [root.$id]),
+    query.equal("completed", [false]),
+    query.limit(1),
+  ]);
+  return (page.documents || []).length > 0;
+}
+
 async function processRoot(root, workspaces, now, summary) {
   if (!isRecurrenceRule(root.recurrence)) {
     throw new Error(`unsupported recurrence "${root.recurrence}"`);
@@ -210,6 +227,31 @@ async function processRoot(root, workspaces, now, summary) {
   if (!cursor) {
     await initializeRoot(root, now);
     summary.initialized += 1;
+    return;
+  }
+
+  const timeZone = resolveTimezone(root.seriesTimezone);
+  const today = todayInTimezone(timeZone, now);
+  const anchorDate = seriesAnchorDate(root, utcDateOnly(now));
+  const anchor = anchorOf(anchorDate);
+  const initialCursor = cursor;
+
+  if (await hasOpenOccurrence(root)) {
+    // Skip missed periods instead of backfilling them once the pending
+    // occurrence is completed.
+    while (cursor && cursor <= today) {
+      const next = nextOccurrence(cursor, root.recurrence, anchor);
+      if (!next || next <= cursor) {
+        throw new Error("recurrence did not advance");
+      }
+      cursor = next;
+    }
+    if (cursor !== initialCursor) {
+      await appwrite.updateDocument(appwrite.ideasCollectionId, root.$id, {
+        nextDueFor: cursor,
+      });
+    }
+    summary.blocked += 1;
     return;
   }
 
@@ -229,11 +271,6 @@ async function processRoot(root, workspaces, now, summary) {
   }
 
   const permissions = taskPermissions(workspace, root.userId);
-  const timeZone = resolveTimezone(root.seriesTimezone);
-  const today = todayInTimezone(timeZone, now);
-  const anchorDate = seriesAnchorDate(root, utcDateOnly(now));
-  const anchor = anchorOf(anchorDate);
-  const initialCursor = cursor;
   let processed = 0;
 
   while (
@@ -285,6 +322,7 @@ async function run(now = new Date()) {
     collisions: 0,
     attempts: 0,
     backlogged: 0,
+    blocked: 0,
     failed: 0,
   };
 
@@ -375,6 +413,7 @@ exports.__test = {
   run,
   occurrenceDocumentId,
   buildOccurrenceData,
+  hasOpenOccurrence,
   normalizeTags,
   normalizeSeverity,
   seriesAnchorDate,

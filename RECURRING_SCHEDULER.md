@@ -16,9 +16,12 @@ schedule is calendar-based and the browser is never in the critical path.
   year rules keep the original day as an anchor and clamp in short months
   (Jan 31 → Feb 28 → Mar 31). Each series has an IANA `seriesTimezone` used
   only to decide when its day starts; the cron itself runs in UTC.
-- Occurrences are created when due, not when the previous one is completed.
-  Missed periods are generated on the next run, capped by
-  `RECURRING_MAX_CATCHUP`.
+- A series keeps at most one open occurrence. While the root or an earlier
+  occurrence is still incomplete, the scheduler pauses the series and advances
+  `nextDueFor` past today instead of stacking more uncompleted copies. Once the
+  open occurrence is completed, the next due date is generated on schedule.
+  Missed periods caused by scheduler downtime (no open occurrence) are caught
+  up on the next run, capped by `RECURRING_MAX_CATCHUP`.
 - Completed tasks are kept; nothing is deleted by the scheduler.
 
 ## 1. Add Appwrite attributes and an index
@@ -78,11 +81,15 @@ curl -X POST "https://<your-site>/.netlify/functions/migrate-recurring-series-ba
 
 It returns `202` immediately because it is a background function. Check the
 function logs for the summary: `scanned`, `series`, `updatedRoots`,
-`updatedOccurrences`, `skipped`, `failures`, and up to 20 `duplicates`.
+`updatedOccurrences`, `skipped`, `dormant`, `failures`, and up to 20
+`duplicates`.
 
 The migration:
 
 - walks legacy `parentTaskId` chains and marks each chain's root as a series;
+- skips finished chains whose tasks are all completed — the legacy client only
+  advanced a series when an occurrence was completed, so an all-completed chain
+  has ended and must not be resurrected by the scheduler;
 - sets `seriesId` and `scheduledFor` on every member;
 - seeds `nextDueFor` with the first scheduled date on/after today, so enabling
   the scheduler does not backfill months of missed tasks;
