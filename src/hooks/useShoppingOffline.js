@@ -61,12 +61,14 @@ export function useShoppingOffline () {
   }, [refreshCache])
 
   // Fetch from server when online.
+  const ideasHasLoaded = ideas.hasLoaded
+  const ideasInit = ideas.init
   useEffect(() => {
     if (!isOnline || !userId) return
-    if (!ideas.hasLoaded) {
-      ideas.init()
+    if (!ideasHasLoaded) {
+      ideasInit()
     }
-  }, [isOnline, userId, ideas.hasLoaded, ideas.init])
+  }, [isOnline, userId, ideasHasLoaded, ideasInit])
 
   // Persist server shopping items to the user's cache when ideas update.
   const currentIdeas = ideas.current

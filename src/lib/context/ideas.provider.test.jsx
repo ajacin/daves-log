@@ -5,6 +5,14 @@ import { IdeasProvider, useIdeas } from './ideas';
 import { databases } from '../appwrite';
 import { createAppQueryClient } from '../query/client';
 import { taskQueryKey } from '../query/keys';
+import {
+  MIGRATION_STRATEGIES,
+  WORKSPACE_VISIBILITY,
+} from '../constants/workspaces';
+import {
+  getPresetConfig,
+  serializeBoardConfig,
+} from '../workspaces/boardTemplates';
 
 jest.mock('../appwrite', () => ({
   databases: {
@@ -22,14 +30,21 @@ jest.mock('./user', () => ({
 }));
 
 let mockWorkspacesById = {};
+let mockWorkspacesList = [];
 
-jest.mock('./workspaces', () => ({
-  useWorkspaces: {
-    getState: () => ({
-      getWorkspace: (id) => mockWorkspacesById[id] || null,
-    }),
-  },
-}));
+jest.mock('./workspaces', () => {
+  const hook = (selector) => {
+    const state = { workspaces: mockWorkspacesList };
+    return typeof selector === 'function'
+      ? selector(state)
+      : state.workspaces;
+  };
+  hook.getState = () => ({
+    getWorkspace: (id) => mockWorkspacesById[id] || null,
+    workspaces: mockWorkspacesList,
+  });
+  return { useWorkspaces: hook };
+});
 
 let latestContext;
 
@@ -120,6 +135,7 @@ beforeEach(() => {
   latestContext = null;
   mockUser = { $id: 'user-1', name: 'Test User' };
   mockWorkspacesById = {};
+  mockWorkspacesList = [];
   jest.spyOn(console, 'error').mockImplementation(() => {});
 });
 
@@ -538,6 +554,184 @@ it('scopes cache entries by signed-in user and does not leak data across users',
     'User One Task'
   );
   expect(databases.listDocuments).toHaveBeenCalledTimes(6);
+});
+
+it('re-filters cached tasks when a workspace board config changes without refetching', async () => {
+  const openTask = makeIncompleteTask(1, { title: 'Open Task' });
+  const oldDone = makeIncompleteTask(2, {
+    title: 'Old Done Task',
+    completed: true,
+    completedAt: new Date(
+      Date.now() - 10 * 24 * 60 * 60 * 1000
+    ).toISOString(),
+  });
+  mockTaskQueries({ open: [openTask], completed: [oldDone] });
+
+  const { rerenderProvider } = renderProvider();
+
+  await waitFor(() => {
+    expect(screen.getByTestId('state')).toHaveTextContent('true|1');
+  });
+  expect(screen.getByTestId('titles')).toHaveTextContent('Open Task');
+  expect(databases.listDocuments).toHaveBeenCalledTimes(3);
+
+  const statusWorkspace = {
+    $id: 'personal_user-1',
+    name: 'Personal',
+    boardTemplate: 'kanban',
+    boardConfig: serializeBoardConfig(getPresetConfig('kanban')),
+  };
+  mockWorkspacesById = { 'personal_user-1': statusWorkspace };
+  mockWorkspacesList = [statusWorkspace];
+  rerenderProvider();
+
+  await waitFor(() => {
+    expect(screen.getByTestId('state')).toHaveTextContent('true|2');
+  });
+  expect(screen.getByTestId('titles')).toHaveTextContent('Old Done Task');
+  expect(databases.listDocuments).toHaveBeenCalledTimes(3);
+});
+
+it('applies workspace deletion to the task cache without reading or writing', async () => {
+  const personalTask = makeIncompleteTask(1, { title: 'Personal Task' });
+  const workTask = makeIncompleteTask(2, {
+    title: 'Work Task',
+    workspaceId: 'work_user-1',
+  });
+  mockTaskQueries({ open: [personalTask, workTask] });
+
+  renderProvider();
+
+  await waitFor(() => {
+    expect(screen.getByTestId('state')).toHaveTextContent('true|2');
+  });
+
+  await act(async () => {
+    latestContext.applyWorkspaceDeletion('work_user-1', 'personal_user-1');
+  });
+
+  await waitFor(() => {
+    expect(
+      latestContext.current.find((task) => task.$id === 'task-2').workspaceId
+    ).toBe('personal_user-1');
+  });
+  expect(databases.listDocuments).toHaveBeenCalledTimes(3);
+  expect(databases.createDocument).not.toHaveBeenCalled();
+  expect(databases.updateDocument).not.toHaveBeenCalled();
+  expect(databases.deleteDocument).not.toHaveBeenCalled();
+
+  await act(async () => {
+    latestContext.applyWorkspaceDeletion('personal_user-1', null);
+  });
+
+  await waitFor(() => {
+    expect(screen.getByTestId('state')).toHaveTextContent('true|0');
+  });
+  expect(databases.listDocuments).toHaveBeenCalledTimes(3);
+});
+
+it('applies legacy workspace migration to the cache without re-reading tasks', async () => {
+  const tasks = [
+    makeIncompleteTask(1, {
+      title: 'Shopping Legacy',
+      workspaceId: null,
+      tags: ['shopping'],
+    }),
+    makeIncompleteTask(2, {
+      title: 'Work Legacy',
+      workspaceId: null,
+      tags: ['fs'],
+    }),
+    makeIncompleteTask(3, {
+      title: 'Plain Legacy',
+      workspaceId: null,
+      tags: [],
+    }),
+    makeIncompleteTask(4, {
+      title: 'Already Assigned',
+      workspaceId: 'work_user-1',
+      tags: ['fs'],
+    }),
+  ];
+  mockTaskQueries({ open: tasks });
+
+  renderProvider();
+
+  await waitFor(() => {
+    expect(screen.getByTestId('state')).toHaveTextContent('true|4');
+  });
+
+  let applied;
+  await act(async () => {
+    applied = latestContext.applyWorkspaceMigration(
+      MIGRATION_STRATEGIES.BY_CREATOR
+    );
+  });
+  expect(applied).toBe(true);
+
+  await waitFor(() => {
+    const byId = Object.fromEntries(
+      latestContext.current.map((task) => [task.$id, task.workspaceId])
+    );
+    expect(byId).toEqual({
+      'task-1': 'shopping',
+      'task-2': 'work_user-1',
+      'task-3': 'personal_user-1',
+      'task-4': 'work_user-1',
+    });
+  });
+  expect(databases.listDocuments).toHaveBeenCalledTimes(3);
+  expect(databases.updateDocument).not.toHaveBeenCalled();
+});
+
+it('applies household migration only when a household workspace is known', async () => {
+  mockTaskQueries({
+    open: [
+      makeIncompleteTask(1, {
+        title: 'Legacy',
+        workspaceId: null,
+        tags: [],
+      }),
+    ],
+  });
+
+  const { unmount } = renderProvider();
+
+  await waitFor(() => {
+    expect(screen.getByTestId('state')).toHaveTextContent('true|1');
+  });
+
+  let appliedWithoutHousehold;
+  await act(async () => {
+    appliedWithoutHousehold = latestContext.applyWorkspaceMigration(
+      MIGRATION_STRATEGIES.HOUSEHOLD
+    );
+  });
+  expect(appliedWithoutHousehold).toBe(false);
+  expect(latestContext.current[0].workspaceId).toBeNull();
+
+  const household = {
+    $id: 'household',
+    name: 'Household',
+    ownerId: 'user-1',
+    visibility: WORKSPACE_VISIBILITY.HOUSEHOLD,
+  };
+  mockWorkspacesList = [household];
+  mockWorkspacesById = { household };
+
+  let applied;
+  await act(async () => {
+    applied = latestContext.applyWorkspaceMigration(
+      MIGRATION_STRATEGIES.HOUSEHOLD
+    );
+  });
+  expect(applied).toBe(true);
+
+  await waitFor(() => {
+    expect(latestContext.current[0].workspaceId).toBe('household');
+  });
+  expect(databases.listDocuments).toHaveBeenCalledTimes(3);
+  unmount();
 });
 
 it('toggleComplete updates the cache and creates the next recurring task', async () => {

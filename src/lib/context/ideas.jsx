@@ -1,4 +1,4 @@
-import { createContext, useContext, useState, useCallback, useRef } from "react";
+import { createContext, useContext, useState, useCallback, useRef, useMemo } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { databases } from "../appwrite";
 import { ID, Query } from "appwrite";
@@ -6,7 +6,15 @@ import { useUser } from "./user";
 import { useWorkspaces } from "./workspaces";
 import { logAction, determineAction, extractRelevantBefore } from "../activityLogger";
 import { normalizeSeverity } from "../utils/taskSyntax";
-import { ALL_WORKSPACES_ID, personalWorkspaceId } from "../constants/workspaces";
+import {
+  ALL_WORKSPACES_ID,
+  HOUSEHOLD_WORKSPACE_ID,
+  MIGRATION_STRATEGIES,
+  SHOPPING_WORKSPACE_ID,
+  WORKSPACE_VISIBILITY,
+  personalWorkspaceId,
+  workWorkspaceId,
+} from "../constants/workspaces";
 import { effectiveWorkspaceId } from "../workspaces/scope";
 import { taskPermissions } from "../workspaces/permissions";
 import { taskQueryKey } from "../query/keys";
@@ -149,15 +157,17 @@ async function listTaskQueryPages (filters, label) {
 }
 
 /**
- * Fetch the task subset the UI needs using server-side filters, then apply the
- * client-side visibility rules. Kept at module scope so React Query can dedupe
- * fetches across provider instances and `init()` callers.
+ * Fetch the server-side task subset and keep the raw candidates in the cache.
+ * Visibility rules (completed-today / status-board Done history) are applied at
+ * render time by `filterVisibleTasks`, so changing a workspace's board config
+ * re-filters the cache locally without billing another Appwrite read.
+ *
+ * Kept at module scope so React Query can dedupe fetches across provider
+ * instances and `init()` callers.
  */
-export async function fetchVisibleTasks() {
+export async function fetchTaskCandidates() {
   const today = new Date();
   today.setHours(0, 0, 0, 0);
-
-  const workspaceState = useWorkspaces.getState();
   const statusHistoryCutoff = new Date(today);
   statusHistoryCutoff.setDate(statusHistoryCutoff.getDate() - 30);
 
@@ -197,12 +207,25 @@ export async function fetchVisibleTasks() {
     return true;
   });
 
-  // Keep incomplete tasks, plus completed tasks completed today. Status
-  // templates also keep recent Done history (30 days) so their Done column
-  // has more than one day of cards. A missing completedAt must not fall
-  // back to $updatedAt: migration and edits bump $updatedAt and would
-  // otherwise resurface old completed tasks.
-  const filteredTasks = allTasks.filter((task) => {
+  return allTasks.sort(
+    (a, b) => new Date(b.$createdAt) - new Date(a.$createdAt)
+  );
+}
+
+/**
+ * Keep incomplete tasks, plus completed tasks completed today. Status
+ * templates also keep recent Done history (30 days) so their Done column
+ * has more than one day of cards. A missing completedAt must not fall
+ * back to $updatedAt: migration and edits bump $updatedAt and would
+ * otherwise resurface old completed tasks.
+ */
+export function filterVisibleTasks(tasks, workspaceState, now = new Date()) {
+  const today = new Date(now);
+  today.setHours(0, 0, 0, 0);
+  const statusHistoryCutoff = new Date(today);
+  statusHistoryCutoff.setDate(statusHistoryCutoff.getDate() - 30);
+
+  return tasks.filter((task) => {
     if (!task.completed) return true;
     if (!task.completedAt) return false;
 
@@ -216,9 +239,23 @@ export async function fetchVisibleTasks() {
     }
     return completionDate >= statusHistoryCutoff;
   });
+}
 
-  return filteredTasks.sort(
-    (a, b) => new Date(b.$createdAt) - new Date(a.$createdAt)
+function findHouseholdWorkspace(workspaces = [], userId) {
+  return (
+    workspaces.find(
+      (workspace) => workspace?.$id === HOUSEHOLD_WORKSPACE_ID
+    ) ||
+    workspaces.find((workspace) =>
+      String(workspace?.$id || "").startsWith(`${HOUSEHOLD_WORKSPACE_ID}_`)
+    ) ||
+    workspaces.find(
+      (workspace) =>
+        workspace?.ownerId === userId &&
+        workspace?.visibility === WORKSPACE_VISIBILITY.HOUSEHOLD &&
+        workspace?.$id !== SHOPPING_WORKSPACE_ID
+    ) ||
+    null
   );
 }
 
@@ -240,13 +277,25 @@ export function IdeasProvider(props) {
   // To avoid circular dependencies, declare this function first but define it later
   const createNextRecurringTaskRef = useRef(null);
 
+  // Subscribe to workspace config changes so a board-template save re-filters
+  // the cached candidates locally instead of triggering Appwrite reads.
+  const workspaces = useWorkspaces((state) => state.workspaces);
+
   const taskQuery = useQuery({
     queryKey: taskQueryKey(userId),
-    queryFn: fetchVisibleTasks,
+    queryFn: fetchTaskCandidates,
     enabled: Boolean(userId),
   });
 
-  const ideas = taskQuery.data || EMPTY_TASKS;
+  const cachedTasks = taskQuery.data || EMPTY_TASKS;
+  const ideas = useMemo(() => {
+    const workspaceState = {
+      getWorkspace: (id) =>
+        (workspaces || []).find((workspace) => workspace.$id === id) ||
+        useWorkspaces.getState().getWorkspace(id),
+    };
+    return filterVisibleTasks(cachedTasks, workspaceState);
+  }, [cachedTasks, workspaces]);
   const queryDenied = isPermissionError(taskQuery.error);
   const hasPermission = !mutationDenied && !queryDenied;
   const queryErrorMessage =
@@ -282,6 +331,71 @@ export function IdeasProvider(props) {
     [queryClient, userId]
   );
 
+  /**
+   * Reflect a workspace deletion locally instead of re-reading every task.
+   * Mirrors the server: `move` reassigns tasks whose explicit workspaceId
+   * matches; any other strategy removes those tasks from the cache.
+   */
+  const applyWorkspaceDeletion = useCallback(
+    (workspaceId, destinationId = null) => {
+      if (!workspaceId) return;
+      updateTaskCache((previous) => {
+        if (destinationId) {
+          return previous.map((task) =>
+            task.workspaceId === workspaceId
+              ? { ...task, workspaceId: destinationId }
+              : task
+          );
+        }
+        return previous.filter((task) => task.workspaceId !== workspaceId);
+      });
+    },
+    [updateTaskCache]
+  );
+
+  /**
+   * Reflect a legacy-task migration locally using the same destination rules
+   * as netlify/functions/workspace-admin.js. Returns false when a household
+   * destination cannot be resolved so the caller can fall back to a refetch.
+   */
+  const applyWorkspaceMigration = useCallback(
+    (strategy) => {
+      const workspaceState = useWorkspaces.getState();
+      const household = findHouseholdWorkspace(
+        workspaceState.workspaces || [],
+        userId
+      );
+      if (strategy === MIGRATION_STRATEGIES.HOUSEHOLD && !household) {
+        return false;
+      }
+
+      updateTaskCache((previous) =>
+        previous.map((task) => {
+          if (task.workspaceId !== null && task.workspaceId !== undefined) {
+            return task;
+          }
+          const tags = Array.isArray(task.tags) ? task.tags : [];
+          const ownerId = String(task.userId || "").trim() || userId;
+          let nextWorkspaceId;
+          if (tags.includes("shopping")) {
+            nextWorkspaceId = SHOPPING_WORKSPACE_ID;
+          } else if (strategy === MIGRATION_STRATEGIES.HOUSEHOLD) {
+            nextWorkspaceId = household.$id;
+          } else if (tags.includes("fs")) {
+            nextWorkspaceId = workWorkspaceId(ownerId);
+          } else {
+            nextWorkspaceId = personalWorkspaceId(ownerId);
+          }
+          return nextWorkspaceId
+            ? { ...task, workspaceId: nextWorkspaceId }
+            : task;
+        })
+      );
+      return true;
+    },
+    [updateTaskCache, userId]
+  );
+
   // Force-refresh through the same QueryCache entry. React Query returns the
   // in-flight promise when a fetch is already running, so concurrent callers
   // (provider mount, Dashboard, Ideas page) share one read. Failures resolve
@@ -296,7 +410,7 @@ export function IdeasProvider(props) {
     return queryClient
       .query({
         queryKey: taskQueryKey(userId),
-        queryFn: fetchVisibleTasks,
+        queryFn: fetchTaskCandidates,
         staleTime: 0,
       })
       .then(() => {
@@ -690,8 +804,10 @@ export function IdeasProvider(props) {
         addAutoEventTask,
         remove,
         update, 
-        toggleComplete, 
+        toggleComplete,
         init,
+        applyWorkspaceDeletion,
+        applyWorkspaceMigration,
         isLoading,
         hasLoaded,
         error,

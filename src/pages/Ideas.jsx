@@ -1550,16 +1550,19 @@ export function Ideas() {
     }
   }, [searchParams, workspaces, activeWorkspaceId, setActiveWorkspace]);
 
+  const currentUser = user.current;
+  const ideasHasLoaded = ideas.hasLoaded;
+  const ideasInit = ideas.init;
   useEffect(() => {
-    if (!user.current) {
+    if (!currentUser) {
       navigate("/login");
       return;
     }
 
     let active = true;
-    if (!ideas.hasLoaded) {
+    if (!ideasHasLoaded) {
       setIsLoading(true);
-      Promise.resolve(ideas.init()).finally(() => {
+      Promise.resolve(ideasInit()).finally(() => {
         if (active) setIsLoading(false);
       });
     } else {
@@ -1569,7 +1572,7 @@ export function Ideas() {
     return () => {
       active = false;
     };
-  }, [navigate, user.current, ideas.hasLoaded, ideas.init]);
+  }, [navigate, currentUser, ideasHasLoaded, ideasInit]);
 
   // Turn due Important Dates into ordinary wish tasks. The deterministic
   // document ID + the materializer's in-flight guard make this safe under
@@ -4336,7 +4339,6 @@ Rules:
         isOpen={Boolean(boardTarget)}
         workspace={boardTarget}
         onClose={() => setBoardTarget(null)}
-        onSaved={() => ideas.init()}
       />
 
       <WorkspaceShareDialog
@@ -4351,14 +4353,12 @@ Rules:
         onClose={() => setDeleteTarget(null)}
         onDeleted={() => {
           setDeleteTarget(null);
-          ideas.init();
         }}
       />
 
       <WorkspaceMigrationDialog
         isOpen={isMigrationOpen}
         onClose={() => setIsMigrationOpen(false)}
-        onDone={() => ideas.init()}
       />
 
       {/* Edit Task Modal — responsive: bottom sheet on small screens, centered sheet on md+ */}
