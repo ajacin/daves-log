@@ -105,6 +105,46 @@ const parseDueDateToLocal = (dueDateStr) => {
   }
 };
 
+const TASK_PAGE_SIZE = 100;
+const MAX_TASKS_PER_QUERY = 5000;
+
+/**
+ * Page through one server-side task query. Each query fetches only the subset
+ * the UI needs, so long-lived completed history is never downloaded or billed.
+ */
+async function listTaskQueryPages (filters, label) {
+  let documents = [];
+  let cursor = null;
+
+  while (documents.length < MAX_TASKS_PER_QUERY) {
+    const queries = [
+      ...filters,
+      Query.orderDesc("$createdAt"),
+      Query.limit(TASK_PAGE_SIZE),
+    ];
+    if (cursor) queries.push(Query.cursorAfter(cursor));
+
+    const response = await databases.listDocuments(
+      DATABASE_ID,
+      COLLECTION_ID,
+      queries
+    );
+    const page = response?.documents || [];
+    documents = documents.concat(page);
+
+    if (page.length < TASK_PAGE_SIZE) break;
+    cursor = page[page.length - 1].$id;
+  }
+
+  if (documents.length >= MAX_TASKS_PER_QUERY) {
+    console.warn(
+      `Task fetch (${label}) hit the ${MAX_TASKS_PER_QUERY}-document safety cap; some tasks may be omitted.`
+    );
+  }
+
+  return documents;
+}
+
 const IdeasContext = createContext();
 
 export function useIdeas() {
@@ -159,38 +199,48 @@ export function IdeasProvider(props) {
         const today = new Date();
         today.setHours(0, 0, 0, 0);
 
-        // Appwrite returns only tasks this user is permitted to read, but the
-        // collection can still hold more than one page. Page through it so
-        // workspace scoping and migration see every task (bounded for safety).
-        const PAGE_SIZE = 100;
-        const MAX_TASKS = 5000;
-        let allTasks = [];
-        let cursor = null;
+        const workspaceState = useWorkspaces.getState();
+        const statusHistoryCutoff = new Date(today);
+        statusHistoryCutoff.setDate(statusHistoryCutoff.getDate() - 30);
 
-        while (allTasks.length < MAX_TASKS) {
-          const queries = [
-            Query.orderDesc("$createdAt"),
-            Query.limit(PAGE_SIZE),
-          ];
-          if (cursor) queries.push(Query.cursorAfter(cursor));
+        // Filter on the server so long-lived completed history is never read
+        // or billed. Three disjoint subsets are needed because Appwrite's
+        // client SDK has no OR query:
+        //   1. completed = false (normal open tasks)
+        //   2. completed IS NULL (legacy rows created before the boolean
+        //      existed; they are treated as open tasks and must not be hidden)
+        //   3. completed = true and completedAt >= 30-day cutoff. This covers
+        //      today's completions and status-board Done history; the client
+        //      filter below still drops last 30 days for non-status boards.
+        const [openTasks, legacyOpenTasks, recentCompletedTasks] =
+          await Promise.all([
+            listTaskQueryPages(
+              [Query.equal("completed", [false])],
+              "incomplete"
+            ),
+            listTaskQueryPages([Query.isNull("completed")], "legacy incomplete"),
+            listTaskQueryPages(
+              [
+                Query.equal("completed", [true]),
+                Query.greaterThanEqual(
+                  "completedAt",
+                  statusHistoryCutoff.toISOString()
+                ),
+              ],
+              "recently completed"
+            ),
+          ]);
 
-          const response = await databases.listDocuments(
-            DATABASE_ID,
-            COLLECTION_ID,
-            queries
-          );
-          const page = response?.documents || [];
-          allTasks = allTasks.concat(page);
-
-          if (page.length < PAGE_SIZE) break;
-          cursor = page[page.length - 1].$id;
-        }
-
-        if (allTasks.length >= MAX_TASKS) {
-          console.warn(
-            `Task fetch hit the ${MAX_TASKS}-document safety cap; older tasks may be omitted.`
-          );
-        }
+        const seen = new Set();
+        const allTasks = [
+          ...openTasks,
+          ...legacyOpenTasks,
+          ...recentCompletedTasks,
+        ].filter((task) => {
+          if (!task?.$id || seen.has(task.$id)) return false;
+          seen.add(task.$id);
+          return true;
+        });
 
         setHasPermission(true);
 
@@ -199,9 +249,6 @@ export function IdeasProvider(props) {
         // has more than one day of cards. A missing completedAt must not fall
         // back to $updatedAt: migration and edits bump $updatedAt and would
         // otherwise resurface old completed tasks.
-        const workspaceState = useWorkspaces.getState();
-        const statusHistoryCutoff = new Date(today);
-        statusHistoryCutoff.setDate(statusHistoryCutoff.getDate() - 30);
 
         const filteredTasks = allTasks.filter((task) => {
           if (!task.completed) return true;

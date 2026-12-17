@@ -48,6 +48,7 @@ let mockRemove = jest.fn().mockResolvedValue(true);
 let mockUpdate = jest.fn().mockResolvedValue(true);
 let mockToggleComplete = jest.fn().mockResolvedValue(true);
 let mockInit = jest.fn().mockResolvedValue(undefined);
+let mockIdeasHasLoaded = true;
 let mockUserCurrent = defaultUser;
 
 jest.mock('../lib/context/user', () => ({
@@ -62,6 +63,7 @@ jest.mock('../lib/context/ideas', () => ({
     update: mockUpdate,
     toggleComplete: mockToggleComplete,
     init: mockInit,
+    hasLoaded: mockIdeasHasLoaded,
     isLoading: false,
     error: null,
     hasPermission: true,
@@ -133,6 +135,7 @@ beforeEach(() => {
   mockUpdate = jest.fn().mockResolvedValue(true);
   mockToggleComplete = jest.fn().mockResolvedValue(true);
   mockInit = jest.fn().mockResolvedValue(undefined);
+  mockIdeasHasLoaded = true;
   mockUserCurrent = defaultUser;
   window.confirm = jest.fn(() => true);
 
@@ -1200,5 +1203,39 @@ describe('Workspace board templates', () => {
         expect.anything()
       );
     });
+  });
+});
+
+// ── Task read budget ───────────────────────────────────────────────────────────
+
+describe('task read budget', () => {
+  it('does not call init on mount when the provider already loaded tasks', async () => {
+    mockIdeasHasLoaded = true;
+    mockIdeasData = [makeTask({ $id: 'loaded-task', title: 'Loaded' })];
+
+    render(<Ideas />);
+    await waitFor(() => {
+      expect(screen.queryByText('Loading…')).not.toBeInTheDocument();
+    });
+
+    expect(mockInit).not.toHaveBeenCalled();
+  });
+
+  it('calls init once on mount when unloaded and does not loop on re-renders', async () => {
+    mockIdeasHasLoaded = false;
+    mockIdeasData = [];
+
+    const { rerender } = render(<Ideas />);
+    await waitFor(() => {
+      expect(mockInit).toHaveBeenCalledTimes(1);
+    });
+    await waitFor(() => {
+      expect(screen.queryByText('Loading…')).not.toBeInTheDocument();
+    });
+
+    rerender(<Ideas />);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+
+    expect(mockInit).toHaveBeenCalledTimes(1);
   });
 });

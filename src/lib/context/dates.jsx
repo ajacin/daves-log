@@ -3,6 +3,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useRef,
   useState,
 } from 'react'
 import { databases } from '../appwrite'
@@ -132,6 +133,7 @@ export function DatesProvider({ children }) {
   const [error, setError] = useState(null)
   const [hasPermission, setHasPermission] = useState(true)
   const { current: user } = useUser()
+  const initPromiseRef = useRef(null)
 
   const isConfigured = Boolean(DATES_DATABASE_ID && DATES_COLLECTION_ID)
 
@@ -149,55 +151,66 @@ export function DatesProvider({ children }) {
     }
   }, [])
 
-  const init = useCallback(async () => {
+  const init = useCallback(() => {
     if (!isConfigured || !user) {
+      initPromiseRef.current = null
       setDates([])
       setIsLoading(false)
       setError(null)
-      return
+      return Promise.resolve()
     }
 
-    try {
-      setIsLoading(true)
-      setError(null)
+    if (initPromiseRef.current) return initPromiseRef.current
 
-      let allDates = []
-      let cursor = null
+    const run = (async () => {
+      try {
+        setIsLoading(true)
+        setError(null)
 
-      while (allDates.length < MAX_DATES) {
-        const queries = [
-          Query.equal('active', true),
-          Query.orderAsc('monthDay'),
-          Query.limit(PAGE_SIZE),
-        ]
-        if (cursor) queries.push(Query.cursorAfter(cursor))
+        let allDates = []
+        let cursor = null
 
-        const response = await databases.listDocuments(
-          DATES_DATABASE_ID,
-          DATES_COLLECTION_ID,
-          queries
-        )
-        const page = response?.documents || []
-        allDates = allDates.concat(page)
+        while (allDates.length < MAX_DATES) {
+          const queries = [
+            Query.equal('active', true),
+            Query.orderAsc('monthDay'),
+            Query.limit(PAGE_SIZE),
+          ]
+          if (cursor) queries.push(Query.cursorAfter(cursor))
 
-        if (page.length < PAGE_SIZE) break
-        cursor = page[page.length - 1].$id
+          const response = await databases.listDocuments(
+            DATES_DATABASE_ID,
+            DATES_COLLECTION_ID,
+            queries
+          )
+          const page = response?.documents || []
+          allDates = allDates.concat(page)
+
+          if (page.length < PAGE_SIZE) break
+          cursor = page[page.length - 1].$id
+        }
+
+        if (allDates.length >= MAX_DATES) {
+          console.warn(
+            `Important dates fetch hit the ${MAX_DATES}-document safety cap.`
+          )
+        }
+
+        setHasPermission(true)
+        setDates(allDates)
+      } catch (operationError) {
+        handleError(operationError)
+        setDates([])
+      } finally {
+        setIsLoading(false)
       }
+    })()
 
-      if (allDates.length >= MAX_DATES) {
-        console.warn(
-          `Important dates fetch hit the ${MAX_DATES}-document safety cap.`
-        )
-      }
-
-      setHasPermission(true)
-      setDates(allDates)
-    } catch (operationError) {
-      handleError(operationError)
-      setDates([])
-    } finally {
-      setIsLoading(false)
-    }
+    const tracked = run.finally(() => {
+      if (initPromiseRef.current === tracked) initPromiseRef.current = null
+    })
+    initPromiseRef.current = tracked
+    return tracked
   }, [handleError, isConfigured, user])
 
   const add = useCallback(

@@ -229,4 +229,39 @@ describe("recurring scheduler run", () => {
       { nextDueFor: "2026-12-10" }
     );
   });
+
+  test("bounds hourly reads and performs zero writes when nothing is due", async () => {
+    let workspacePages = 0;
+    appwrite.listDocuments.mockImplementation((collectionId, queries) => {
+      if (collectionId === "workspaces") {
+        workspacePages += 1;
+        const size = workspacePages < 3 ? 100 : 50;
+        return Promise.resolve({
+          documents: Array.from({ length: size }, (_, i) => ({
+            $id: `ws-${workspacePages}-${i}`,
+          })),
+        });
+      }
+      if (queries.some((q) => q.startsWith("isNull"))) {
+        return Promise.resolve({ documents: [] });
+      }
+      if (queries.some((q) => q.startsWith("lessThanEqual"))) {
+        return Promise.resolve({ documents: [] });
+      }
+      return Promise.resolve({ documents: [] });
+    });
+
+    const summary = await scheduler.run(
+      new Date("2026-12-09T12:00:00.000Z")
+    );
+
+    // 250 workspaces = 3 pages; plus one uninitialized query and one due query.
+    expect(workspacePages).toBe(3);
+    expect(appwrite.listDocuments).toHaveBeenCalledTimes(5);
+    expect(appwrite.createDocument).not.toHaveBeenCalled();
+    expect(appwrite.updateDocument).not.toHaveBeenCalled();
+    expect(summary.created).toBe(0);
+    expect(summary.initialized).toBe(0);
+    expect(summary.failed).toBe(0);
+  });
 });
