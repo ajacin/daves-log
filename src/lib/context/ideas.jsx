@@ -1,4 +1,5 @@
-import { createContext, useContext, useEffect, useState, useCallback, useRef } from "react";
+import { createContext, useContext, useState, useCallback, useRef } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { databases } from "../appwrite";
 import { ID, Query } from "appwrite";
 import { useUser } from "./user";
@@ -8,6 +9,8 @@ import { normalizeSeverity } from "../utils/taskSyntax";
 import { ALL_WORKSPACES_ID, personalWorkspaceId } from "../constants/workspaces";
 import { effectiveWorkspaceId } from "../workspaces/scope";
 import { taskPermissions } from "../workspaces/permissions";
+import { taskQueryKey } from "../query/keys";
+import { isPermissionError } from "../query/errors";
 import {
   BOARD_MODES,
   resolveBoardConfig,
@@ -145,6 +148,82 @@ async function listTaskQueryPages (filters, label) {
   return documents;
 }
 
+/**
+ * Fetch the task subset the UI needs using server-side filters, then apply the
+ * client-side visibility rules. Kept at module scope so React Query can dedupe
+ * fetches across provider instances and `init()` callers.
+ */
+export async function fetchVisibleTasks() {
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+
+  const workspaceState = useWorkspaces.getState();
+  const statusHistoryCutoff = new Date(today);
+  statusHistoryCutoff.setDate(statusHistoryCutoff.getDate() - 30);
+
+  // Filter on the server so long-lived completed history is never read
+  // or billed. Three disjoint subsets are needed because Appwrite's
+  // client SDK has no OR query:
+  //   1. completed = false (normal open tasks)
+  //   2. completed IS NULL (legacy rows created before the boolean
+  //      existed; they are treated as open tasks and must not be hidden)
+  //   3. completed = true and completedAt >= 30-day cutoff. This covers
+  //      today's completions and status-board Done history; the client
+  //      filter below still drops last 30 days for non-status boards.
+  const [openTasks, legacyOpenTasks, recentCompletedTasks] =
+    await Promise.all([
+      listTaskQueryPages([Query.equal("completed", [false])], "incomplete"),
+      listTaskQueryPages([Query.isNull("completed")], "legacy incomplete"),
+      listTaskQueryPages(
+        [
+          Query.equal("completed", [true]),
+          Query.greaterThanEqual(
+            "completedAt",
+            statusHistoryCutoff.toISOString()
+          ),
+        ],
+        "recently completed"
+      ),
+    ]);
+
+  const seen = new Set();
+  const allTasks = [
+    ...openTasks,
+    ...legacyOpenTasks,
+    ...recentCompletedTasks,
+  ].filter((task) => {
+    if (!task?.$id || seen.has(task.$id)) return false;
+    seen.add(task.$id);
+    return true;
+  });
+
+  // Keep incomplete tasks, plus completed tasks completed today. Status
+  // templates also keep recent Done history (30 days) so their Done column
+  // has more than one day of cards. A missing completedAt must not fall
+  // back to $updatedAt: migration and edits bump $updatedAt and would
+  // otherwise resurface old completed tasks.
+  const filteredTasks = allTasks.filter((task) => {
+    if (!task.completed) return true;
+    if (!task.completedAt) return false;
+
+    const completionDate = new Date(task.completedAt);
+    if (Number.isNaN(completionDate.getTime())) return false;
+    if (completionDate >= today) return true;
+
+    const workspace = workspaceState.getWorkspace(effectiveWorkspaceId(task));
+    if (resolveBoardConfig(workspace).mode !== BOARD_MODES.STATUS) {
+      return false;
+    }
+    return completionDate >= statusHistoryCutoff;
+  });
+
+  return filteredTasks.sort(
+    (a, b) => new Date(b.$createdAt) - new Date(a.$createdAt)
+  );
+}
+
+const EMPTY_TASKS = [];
+
 const IdeasContext = createContext();
 
 export function useIdeas() {
@@ -152,143 +231,88 @@ export function useIdeas() {
 }
 
 export function IdeasProvider(props) {
-  const [ideas, setIdeas] = useState([]);
-  const [isLoading, setIsLoading] = useState(true);
-  const [hasLoaded, setHasLoaded] = useState(false);
-  const [error, setError] = useState(null);
-  const [hasPermission, setHasPermission] = useState(true);
   const { current: user } = useUser();
+  const userId = user?.$id || null;
+  const queryClient = useQueryClient();
+  const [mutationError, setMutationError] = useState(null);
+  const [mutationDenied, setMutationDenied] = useState(false);
 
   // To avoid circular dependencies, declare this function first but define it later
   const createNextRecurringTaskRef = useRef(null);
-  // Share one in-flight fetch between the provider and any page that also
-  // wants to ensure tasks are loaded. Concurrent callers await the same read.
-  const initPromiseRef = useRef(null);
 
-  const handleError = useCallback((error) => {
-    console.error("Operation error:", error);
-    if (
-      error.code === 403 ||
-      error.message?.toLowerCase().includes("permission denied") ||
-      error.message?.toLowerCase().includes("not authorized")
-    ) {
-      setHasPermission(false);
-      setError(null);
+  const taskQuery = useQuery({
+    queryKey: taskQueryKey(userId),
+    queryFn: fetchVisibleTasks,
+    enabled: Boolean(userId),
+  });
+
+  const ideas = taskQuery.data || EMPTY_TASKS;
+  const queryDenied = isPermissionError(taskQuery.error);
+  const hasPermission = !mutationDenied && !queryDenied;
+  const queryErrorMessage =
+    taskQuery.error && !queryDenied
+      ? taskQuery.error.message || "Request failed"
+      : null;
+  const error = mutationError ?? queryErrorMessage;
+  const hasLoaded = Boolean(userId) && taskQuery.status !== "pending";
+  const isLoading = Boolean(userId) && taskQuery.status === "pending";
+
+  const handleError = useCallback((operationError) => {
+    console.error("Operation error:", operationError);
+    if (isPermissionError(operationError)) {
+      setMutationDenied(true);
+      setMutationError(null);
     } else {
-      setError(error.message);
+      setMutationError(operationError?.message || "Request failed");
     }
   }, []);
 
+  const getCachedTasks = useCallback(() => {
+    if (!userId) return EMPTY_TASKS;
+    return queryClient.getQueryData(taskQueryKey(userId)) || EMPTY_TASKS;
+  }, [queryClient, userId]);
+
+  const updateTaskCache = useCallback(
+    (updater) => {
+      if (!userId) return;
+      queryClient.setQueryData(taskQueryKey(userId), (previous) =>
+        updater(previous || EMPTY_TASKS)
+      );
+    },
+    [queryClient, userId]
+  );
+
+  // Force-refresh through the same QueryCache entry. React Query returns the
+  // in-flight promise when a fetch is already running, so concurrent callers
+  // (provider mount, Dashboard, Ideas page) share one read. Failures resolve
+  // instead of rejecting to preserve the previous context contract.
   const init = useCallback(() => {
-    if (!user) {
-      initPromiseRef.current = null;
-      setIdeas([]);
-      setHasLoaded(false);
-      setIsLoading(false);
-      setError(null);
+    if (!userId) {
+      setMutationDenied(false);
+      setMutationError(null);
       return Promise.resolve();
     }
 
-    if (initPromiseRef.current) return initPromiseRef.current;
-
-    const run = (async () => {
-      try {
-        setIsLoading(true);
-        setError(null);
-
-        const today = new Date();
-        today.setHours(0, 0, 0, 0);
-
-        const workspaceState = useWorkspaces.getState();
-        const statusHistoryCutoff = new Date(today);
-        statusHistoryCutoff.setDate(statusHistoryCutoff.getDate() - 30);
-
-        // Filter on the server so long-lived completed history is never read
-        // or billed. Three disjoint subsets are needed because Appwrite's
-        // client SDK has no OR query:
-        //   1. completed = false (normal open tasks)
-        //   2. completed IS NULL (legacy rows created before the boolean
-        //      existed; they are treated as open tasks and must not be hidden)
-        //   3. completed = true and completedAt >= 30-day cutoff. This covers
-        //      today's completions and status-board Done history; the client
-        //      filter below still drops last 30 days for non-status boards.
-        const [openTasks, legacyOpenTasks, recentCompletedTasks] =
-          await Promise.all([
-            listTaskQueryPages(
-              [Query.equal("completed", [false])],
-              "incomplete"
-            ),
-            listTaskQueryPages([Query.isNull("completed")], "legacy incomplete"),
-            listTaskQueryPages(
-              [
-                Query.equal("completed", [true]),
-                Query.greaterThanEqual(
-                  "completedAt",
-                  statusHistoryCutoff.toISOString()
-                ),
-              ],
-              "recently completed"
-            ),
-          ]);
-
-        const seen = new Set();
-        const allTasks = [
-          ...openTasks,
-          ...legacyOpenTasks,
-          ...recentCompletedTasks,
-        ].filter((task) => {
-          if (!task?.$id || seen.has(task.$id)) return false;
-          seen.add(task.$id);
-          return true;
-        });
-
-        setHasPermission(true);
-
-        // Keep incomplete tasks, plus completed tasks completed today. Status
-        // templates also keep recent Done history (30 days) so their Done column
-        // has more than one day of cards. A missing completedAt must not fall
-        // back to $updatedAt: migration and edits bump $updatedAt and would
-        // otherwise resurface old completed tasks.
-
-        const filteredTasks = allTasks.filter((task) => {
-          if (!task.completed) return true;
-          if (!task.completedAt) return false;
-
-          const completionDate = new Date(task.completedAt);
-          if (Number.isNaN(completionDate.getTime())) return false;
-          if (completionDate >= today) return true;
-
-          const workspace = workspaceState.getWorkspace(
-            effectiveWorkspaceId(task)
-          );
-          if (resolveBoardConfig(workspace).mode !== BOARD_MODES.STATUS) {
-            return false;
-          }
-          return completionDate >= statusHistoryCutoff;
-        });
-
-        const sortedTasks = filteredTasks.sort(
-          (a, b) => new Date(b.$createdAt) - new Date(a.$createdAt)
-        );
-
-        setIdeas(sortedTasks);
-        setHasLoaded(true);
-      } catch (error) {
-        // Keep any tasks already on screen. Mark the initial attempt complete
-        // so consumers do not re-trigger init in a loop on failure.
-        handleError(error);
-        setHasLoaded(true);
-      } finally {
-        setIsLoading(false);
-      }
-    })();
-
-    const tracked = run.finally(() => {
-      if (initPromiseRef.current === tracked) initPromiseRef.current = null;
-    });
-    initPromiseRef.current = tracked;
-    return tracked;
-  }, [user, handleError]);
+    return queryClient
+      .query({
+        queryKey: taskQueryKey(userId),
+        queryFn: fetchVisibleTasks,
+        staleTime: 0,
+      })
+      .then(() => {
+        setMutationDenied(false);
+        setMutationError(null);
+      })
+      .catch((operationError) => {
+        console.error("Operation error:", operationError);
+        if (isPermissionError(operationError)) {
+          setMutationDenied(true);
+          setMutationError(null);
+        } else {
+          setMutationError(operationError?.message || null);
+        }
+      });
+  }, [userId, queryClient]);
 
   const add = useCallback(async (idea, meta) => {
     if (!hasPermission) return false;
@@ -347,7 +371,7 @@ export function IdeasProvider(props) {
       );
 
       if (response && response.$id) {
-        setIdeas((prev) => [response, ...prev]);
+        updateTaskCache((prev) => [response, ...prev]);
         logAction({
           action: meta?.source === 'auto-recurring' ? 'recurring_task_created' : 'task_created',
           taskId: response.$id,
@@ -365,7 +389,7 @@ export function IdeasProvider(props) {
       handleError(error);
       return false;
     }
-  }, [hasPermission, handleError, user]);
+  }, [hasPermission, handleError, user, updateTaskCache]);
 
   /**
    * Insert a task with a caller-supplied deterministic document ID. Used by
@@ -415,7 +439,10 @@ export function IdeasProvider(props) {
       );
 
       if (response && response.$id) {
-        setIdeas((prev) => [{ ...response, autoGenerated: Boolean(autoGenerated) }, ...prev]);
+        updateTaskCache((prev) => [
+          { ...response, autoGenerated: Boolean(autoGenerated) },
+          ...prev,
+        ]);
         logAction({
           action: 'task_created',
           taskId: response.$id,
@@ -434,14 +461,14 @@ export function IdeasProvider(props) {
       handleError(error);
       return false;
     }
-  }, [hasPermission, handleError, user]);
+  }, [hasPermission, handleError, user, updateTaskCache]);
 
   const remove = useCallback(async (id, meta) => {
     if (!hasPermission) return false;
     try {
-      const task = ideas.find((i) => i.$id === id);
+      const task = getCachedTasks().find((i) => i.$id === id);
       await databases.deleteDocument(DATABASE_ID, COLLECTION_ID, id);
-      setIdeas((prev) => prev.filter((idea) => idea.$id !== id));
+      updateTaskCache((prev) => prev.filter((idea) => idea.$id !== id));
       if (task) {
         logAction({
           action: 'task_deleted',
@@ -459,12 +486,12 @@ export function IdeasProvider(props) {
       handleError(error);
       return false;
     }
-  }, [ideas, hasPermission, handleError]);
+  }, [getCachedTasks, hasPermission, handleError, updateTaskCache]);
 
   const update = useCallback(async (id, updates, meta) => {
     if (!hasPermission) return false;
     try {
-      const task = ideas.find((i) => i.$id === id);
+      const task = getCachedTasks().find((i) => i.$id === id);
       const payload = withRecurringSeriesFields(task, id, updates);
 
       let permissions;
@@ -488,7 +515,7 @@ export function IdeasProvider(props) {
         payload,
         permissions
       );
-      setIdeas((prev) =>
+      updateTaskCache((prev) =>
         prev.map((idea) => (idea.$id === id ? response : idea))
       );
       const action = determineAction(payload);
@@ -508,7 +535,7 @@ export function IdeasProvider(props) {
       handleError(error);
       return false;
     }
-  }, [ideas, user, hasPermission, handleError]);
+  }, [getCachedTasks, updateTaskCache, user, hasPermission, handleError]);
 
   // Define the createNextRecurringTask function
   createNextRecurringTaskRef.current = async (completedTask, completionDate) => {
@@ -620,7 +647,7 @@ export function IdeasProvider(props) {
   const toggleComplete = useCallback(async (id) => {
     if (!hasPermission) return false;
     try {
-      const idea = ideas.find((i) => i.$id === id);
+      const idea = getCachedTasks().find((i) => i.$id === id);
       if (idea) {
         // Store completion date to use for recurring task
         const now = new Date();
@@ -653,11 +680,7 @@ export function IdeasProvider(props) {
       handleError(error);
       return false;
     }
-  }, [ideas, update, hasPermission, handleError]);
-
-  useEffect(() => {
-    init();
-  }, [init]);
+  }, [getCachedTasks, update, hasPermission, handleError]);
 
   return (
     <IdeasContext.Provider 

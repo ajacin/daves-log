@@ -17,7 +17,6 @@ import { useSettings } from "./lib/context/settings";
 import { useWorkspaces } from "./lib/context/workspaces";
 import { useEffect } from "react";
 import { ProtectedLayout } from "./components/ProtectedLayout";
-import { UserProvider } from "./lib/context/user";
 import { IdeasProvider } from "./lib/context/ideas";
 import { DatesProvider } from "./lib/context/dates";
 import { BabyActivitiesProvider } from "./lib/context/activities";
@@ -45,12 +44,9 @@ function ProtectedRoutes() {
 }
 
 function App() {
-  return (
-    <UserProvider>
-      {/* Root route component to handle authentication state */}
-      <AppRoutes />
-    </UserProvider>
-  );
+  // UserProvider (and the user-scoped QueryClientProvider) live in index.js
+  // so there is a single auth session and a single query cache root.
+  return <AppRoutes />;
 }
 
 // Moving inside UserProvider to avoid circular dependency

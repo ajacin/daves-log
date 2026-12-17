@@ -1,7 +1,10 @@
 import React from 'react';
 import { render, screen, waitFor, act } from '@testing-library/react';
+import { QueryClientProvider } from '@tanstack/react-query';
 import { IdeasProvider, useIdeas } from './ideas';
 import { databases } from '../appwrite';
+import { createAppQueryClient } from '../query/client';
+import { taskQueryKey } from '../query/keys';
 
 jest.mock('../appwrite', () => ({
   databases: {
@@ -12,7 +15,7 @@ jest.mock('../appwrite', () => ({
   },
 }));
 
-const mockUser = { $id: 'user-1', name: 'Test User' };
+let mockUser = { $id: 'user-1', name: 'Test User' };
 
 jest.mock('./user', () => ({
   useUser: () => ({ current: mockUser }),
@@ -33,9 +36,14 @@ let latestContext;
 function Probe() {
   latestContext = useIdeas();
   return (
-    <div data-testid="state">
-      {String(latestContext.hasLoaded)}|{latestContext.current.length}
-    </div>
+    <>
+      <div data-testid="state">
+        {String(latestContext.hasLoaded)}|{latestContext.current.length}
+      </div>
+      <div data-testid="titles">
+        {latestContext.current.map((task) => task.title).join(',')}
+      </div>
+    </>
   );
 }
 
@@ -82,9 +90,35 @@ function mockTaskQueries({ open = [], legacy = [], completed = [] } = {}) {
   });
 }
 
+function createTestClient(queries = {}) {
+  return createAppQueryClient({ queries: { retry: false, ...queries } });
+}
+
+function providerElement(client) {
+  return (
+    <QueryClientProvider client={client}>
+      <IdeasProvider>
+        <Probe />
+      </IdeasProvider>
+    </QueryClientProvider>
+  );
+}
+
+function renderProvider(client = createTestClient()) {
+  const utils = render(providerElement(client));
+  return {
+    ...utils,
+    client,
+    rerenderProvider() {
+      utils.rerender(providerElement(client));
+    },
+  };
+}
+
 beforeEach(() => {
   jest.clearAllMocks();
   latestContext = null;
+  mockUser = { $id: 'user-1', name: 'Test User' };
   mockWorkspacesById = {};
   jest.spyOn(console, 'error').mockImplementation(() => {});
 });
@@ -102,11 +136,7 @@ it('shares one in-flight init across concurrent callers', async () => {
       })
   );
 
-  render(
-    <IdeasProvider>
-      <Probe />
-    </IdeasProvider>
-  );
+  renderProvider();
 
   expect(pending).toHaveLength(3);
 
@@ -120,17 +150,15 @@ it('shares one in-flight init across concurrent callers', async () => {
   });
 
   expect(databases.listDocuments).toHaveBeenCalledTimes(3);
-  expect(screen.getByTestId('state')).toHaveTextContent('true|0');
+  await waitFor(() => {
+    expect(screen.getByTestId('state')).toHaveTextContent('true|0');
+  });
 });
 
 it('does not re-init in a loop after an empty successful load', async () => {
   mockTaskQueries();
 
-  render(
-    <IdeasProvider>
-      <Probe />
-    </IdeasProvider>
-  );
+  renderProvider();
 
   await waitFor(() => {
     expect(screen.getByTestId('state')).toHaveTextContent('true|0');
@@ -144,11 +172,7 @@ it('keeps existing tasks and marks loaded when a refresh fails', async () => {
   const task = makeIncompleteTask(1, { $createdAt: new Date().toISOString() });
   mockTaskQueries({ open: [task] });
 
-  render(
-    <IdeasProvider>
-      <Probe />
-    </IdeasProvider>
-  );
+  renderProvider();
 
   await waitFor(() => {
     expect(screen.getByTestId('state')).toHaveTextContent('true|1');
@@ -161,17 +185,45 @@ it('keeps existing tasks and marks loaded when a refresh fails', async () => {
 
   expect(screen.getByTestId('state')).toHaveTextContent('true|1');
   expect(databases.listDocuments).toHaveBeenCalledTimes(6);
+  expect(latestContext.error).toBe('quota exceeded');
+});
+
+it('shares one force-refresh across concurrent init callers after load', async () => {
+  const task = makeIncompleteTask(1);
+  mockTaskQueries({ open: [task] });
+
+  renderProvider();
+
+  await waitFor(() => {
+    expect(screen.getByTestId('state')).toHaveTextContent('true|1');
+  });
+
+  const pending = [];
+  databases.listDocuments.mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        pending.push(resolve);
+      })
+  );
+
+  const first = latestContext.init();
+  const second = latestContext.init();
+  expect(pending).toHaveLength(3);
+
+  await act(async () => {
+    pending.forEach((resolve) => resolve({ documents: [task] }));
+    await Promise.all([first, second]);
+  });
+
+  expect(databases.listDocuments).toHaveBeenCalledTimes(6);
+  expect(screen.getByTestId('state')).toHaveTextContent('true|1');
 });
 
 it('reads 250 open tasks in exactly 3 pages and performs zero writes', async () => {
   const allTasks = Array.from({ length: 250 }, (_, i) => makeIncompleteTask(i));
   mockTaskQueries({ open: allTasks });
 
-  render(
-    <IdeasProvider>
-      <Probe />
-    </IdeasProvider>
-  );
+  renderProvider();
 
   await waitFor(() => {
     expect(screen.getByTestId('state')).toHaveTextContent('true|250');
@@ -210,11 +262,7 @@ it('queries only open, legacy-null, and recent completed tasks server-side', asy
     completed: [todayDone, oldDone],
   });
 
-  render(
-    <IdeasProvider>
-      <Probe />
-    </IdeasProvider>
-  );
+  renderProvider();
 
   await waitFor(() => {
     expect(screen.getByTestId('state')).toHaveTextContent('true|3');
@@ -248,25 +296,43 @@ it('queries only open, legacy-null, and recent completed tasks server-side', asy
 it('does not retry a failed initial load on re-render', async () => {
   databases.listDocuments.mockRejectedValue(new Error('offline'));
 
-  const { rerender } = render(
-    <IdeasProvider>
-      <Probe />
-    </IdeasProvider>
-  );
+  const { rerenderProvider } = renderProvider();
 
   await waitFor(() => {
     expect(screen.getByTestId('state')).toHaveTextContent('true|0');
   });
 
-  rerender(
-    <IdeasProvider>
-      <Probe />
-    </IdeasProvider>
-  );
+  rerenderProvider();
   await new Promise((resolve) => setTimeout(resolve, 30));
 
   expect(databases.listDocuments).toHaveBeenCalledTimes(3);
   expect(databases.createDocument).not.toHaveBeenCalled();
+});
+
+it('derives permission denial without an error message and disables mutations', async () => {
+  databases.listDocuments.mockRejectedValue({
+    code: 403,
+    message: 'Permission denied',
+  });
+
+  renderProvider();
+
+  await waitFor(() => {
+    expect(screen.getByTestId('state')).toHaveTextContent('true|0');
+  });
+
+  expect(latestContext.hasPermission).toBe(false);
+  expect(latestContext.error).toBeNull();
+
+  await act(async () => {
+    expect(await latestContext.add({ title: 'Blocked', userId: 'user-1' })).toBe(false);
+    expect(await latestContext.update('task-1', { title: 'Nope' })).toBe(false);
+    expect(await latestContext.remove('task-1')).toBe(false);
+  });
+
+  expect(databases.createDocument).not.toHaveBeenCalled();
+  expect(databases.updateDocument).not.toHaveBeenCalled();
+  expect(databases.deleteDocument).not.toHaveBeenCalled();
 });
 
 it('keeps init stable and does not refetch when state updates re-render the provider', async () => {
@@ -277,11 +343,7 @@ it('keeps init stable and does not refetch when state updates re-render the prov
     ...data,
   }));
 
-  render(
-    <IdeasProvider>
-      <Probe />
-    </IdeasProvider>
-  );
+  renderProvider();
 
   await waitFor(() => {
     expect(screen.getByTestId('state')).toHaveTextContent('true|1');
@@ -301,6 +363,9 @@ it('keeps init stable and does not refetch when state updates re-render the prov
   expect(latestContext.init).toBe(initialInit);
   expect(databases.listDocuments).toHaveBeenCalledTimes(3);
   expect(databases.createDocument).toHaveBeenCalledTimes(1);
+  await waitFor(() => {
+    expect(screen.getByTestId('state')).toHaveTextContent('true|2');
+  });
 });
 
 it('performs exactly one write per task mutation without re-reading tasks', async () => {
@@ -317,11 +382,7 @@ it('performs exactly one write per task mutation without re-reading tasks', asyn
   }));
   databases.deleteDocument.mockResolvedValue({});
 
-  render(
-    <IdeasProvider>
-      <Probe />
-    </IdeasProvider>
-  );
+  renderProvider();
 
   await waitFor(() => {
     expect(screen.getByTestId('state')).toHaveTextContent('true|1');
@@ -345,4 +406,191 @@ it('performs exactly one write per task mutation without re-reading tasks', asyn
   expect(databases.createDocument).toHaveBeenCalledTimes(1);
   expect(databases.updateDocument).toHaveBeenCalledTimes(1);
   expect(databases.deleteDocument).toHaveBeenCalledTimes(1);
+});
+
+it('adds auto event tasks to the cache and treats 409 as success', async () => {
+  mockTaskQueries({ open: [makeIncompleteTask(1)] });
+  databases.createDocument
+    .mockImplementationOnce(async (db, collection, id, data) => ({
+      $id: id,
+      ...data,
+    }))
+    .mockRejectedValueOnce({ code: 409, message: 'Document already exists' });
+
+  renderProvider();
+
+  await waitFor(() => {
+    expect(screen.getByTestId('state')).toHaveTextContent('true|1');
+  });
+
+  let firstResult;
+  await act(async () => {
+    firstResult = await latestContext.addAutoEventTask(
+      { title: 'Birthday', autoGenerated: true, userId: 'user-1' },
+      'auto-1'
+    );
+  });
+  expect(firstResult).toBe(true);
+  await waitFor(() => {
+    expect(screen.getByTestId('titles')).toHaveTextContent('Birthday,Task 1');
+    expect(latestContext.current[0].autoGenerated).toBe(true);
+  });
+
+  let conflictResult;
+  await act(async () => {
+    conflictResult = await latestContext.addAutoEventTask(
+      { title: 'Birthday duplicate', userId: 'user-1' },
+      'auto-1'
+    );
+  });
+  expect(conflictResult).toBe(true);
+  await waitFor(() => {
+    expect(screen.getByTestId('state')).toHaveTextContent('true|2');
+  });
+  expect(databases.listDocuments).toHaveBeenCalledTimes(3);
+});
+
+it('serves a fresh cache hit on remount without re-reading Appwrite', async () => {
+  mockTaskQueries({ open: [makeIncompleteTask(1)] });
+  const client = createTestClient();
+
+  const first = renderProvider(client);
+  await waitFor(() => {
+    expect(screen.getByTestId('state')).toHaveTextContent('true|1');
+  });
+  expect(databases.listDocuments).toHaveBeenCalledTimes(3);
+
+  first.unmount();
+
+  renderProvider(client);
+  await waitFor(() => {
+    expect(screen.getByTestId('state')).toHaveTextContent('true|1');
+  });
+
+  expect(databases.listDocuments).toHaveBeenCalledTimes(3);
+});
+
+it('refreshes stale cached data on remount while keeping tasks visible', async () => {
+  mockTaskQueries({ open: [makeIncompleteTask(1)] });
+  const client = createTestClient({ staleTime: 0 });
+
+  const first = renderProvider(client);
+  await waitFor(() => {
+    expect(screen.getByTestId('state')).toHaveTextContent('true|1');
+  });
+  first.unmount();
+
+  const pending = [];
+  databases.listDocuments.mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        pending.push(resolve);
+      })
+  );
+
+  renderProvider(client);
+  // Cached data renders immediately while the stale refresh is in flight.
+  expect(screen.getByTestId('state')).toHaveTextContent('true|1');
+  expect(pending).toHaveLength(3);
+
+  await act(async () => {
+    pending.forEach((resolve) => resolve({ documents: [] }));
+  });
+
+  await waitFor(() => {
+    expect(screen.getByTestId('state')).toHaveTextContent('true|0');
+  });
+});
+
+it('scopes cache entries by signed-in user and does not leak data across users', async () => {
+  let openTasks = [makeIncompleteTask(1, { title: 'User One Task' })];
+  databases.listDocuments.mockImplementation((db, collection, queries = []) => {
+    const text = queryText(queries);
+    if (text.includes('equal("completed", [false])')) {
+      return Promise.resolve({ documents: openTasks });
+    }
+    return Promise.resolve({ documents: [] });
+  });
+
+  const { client, rerenderProvider } = renderProvider();
+
+  await waitFor(() => {
+    expect(screen.getByTestId('state')).toHaveTextContent('true|1');
+  });
+  expect(screen.getByTestId('titles')).toHaveTextContent('User One Task');
+  expect(client.getQueryData(taskQueryKey('user-1'))).toHaveLength(1);
+
+  mockUser = { $id: 'user-2', name: 'Other User' };
+  openTasks = [
+    makeIncompleteTask(2, {
+      title: 'User Two Task',
+      workspaceId: 'personal_user-2',
+    }),
+  ];
+  rerenderProvider();
+
+  await waitFor(() => {
+    expect(screen.getByTestId('titles')).toHaveTextContent('User Two Task');
+  });
+  expect(screen.getByTestId('titles')).not.toHaveTextContent('User One Task');
+  expect(client.getQueryData(taskQueryKey('user-2'))).toHaveLength(1);
+  expect(client.getQueryData(taskQueryKey('user-1'))[0].title).toBe(
+    'User One Task'
+  );
+  expect(databases.listDocuments).toHaveBeenCalledTimes(6);
+});
+
+it('toggleComplete updates the cache and creates the next recurring task', async () => {
+  const task = makeIncompleteTask(1, {
+    title: 'Daily Task',
+    recurrence: 'daily',
+    dueDate: '2026-01-01',
+  });
+  mockTaskQueries({ open: [task] });
+  databases.updateDocument.mockImplementation(async (db, collection, id, data) => ({
+    ...task,
+    $id: id,
+    ...data,
+  }));
+  databases.createDocument.mockImplementation(async (db, collection, id, data) => ({
+    $id: id,
+    ...data,
+  }));
+
+  renderProvider();
+
+  await waitFor(() => {
+    expect(screen.getByTestId('state')).toHaveTextContent('true|1');
+  });
+
+  let result;
+  await act(async () => {
+    result = await latestContext.toggleComplete('task-1');
+  });
+
+  expect(result).toBe(true);
+  expect(databases.updateDocument).toHaveBeenCalledWith(
+    expect.anything(),
+    expect.anything(),
+    'task-1',
+    expect.objectContaining({
+      completed: true,
+      completedAt: expect.any(String),
+    }),
+    undefined
+  );
+  expect(databases.createDocument).toHaveBeenCalledTimes(1);
+  const createdPayload = databases.createDocument.mock.calls[0][3];
+  expect(createdPayload).toEqual(
+    expect.objectContaining({
+      title: 'Daily Task',
+      parentTaskId: 'task-1',
+      recurrence: 'daily',
+      completed: false,
+    })
+  );
+  await waitFor(() => {
+    expect(screen.getByTestId('state')).toHaveTextContent('true|2');
+  });
+  expect(databases.listDocuments).toHaveBeenCalledTimes(3);
 });

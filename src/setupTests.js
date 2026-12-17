@@ -31,6 +31,13 @@ Object.defineProperty(window, 'matchMedia', {
   }))
 })
 
+// jsdom in this Jest version does not expose structuredClone, which
+// fake-indexeddb needs to clone stored values. Tests only persist JSON strings,
+// so a JSON round-trip is sufficient.
+if (typeof global.structuredClone !== 'function') {
+  global.structuredClone = (value) => JSON.parse(JSON.stringify(value))
+}
+
 // Mock console methods to reduce noise in tests
 global.console = {
   ...console,
