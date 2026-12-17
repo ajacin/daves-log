@@ -114,12 +114,16 @@ export function useIdeas() {
 export function IdeasProvider(props) {
   const [ideas, setIdeas] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [hasLoaded, setHasLoaded] = useState(false);
   const [error, setError] = useState(null);
   const [hasPermission, setHasPermission] = useState(true);
   const { current: user } = useUser();
 
   // To avoid circular dependencies, declare this function first but define it later
   const createNextRecurringTaskRef = useRef(null);
+  // Share one in-flight fetch between the provider and any page that also
+  // wants to ensure tasks are loaded. Concurrent callers await the same read.
+  const initPromiseRef = useRef(null);
 
   const handleError = useCallback((error) => {
     console.error("Operation error:", error);
@@ -135,94 +139,108 @@ export function IdeasProvider(props) {
     }
   }, []);
 
-  const init = useCallback(async () => {
+  const init = useCallback(() => {
     if (!user) {
+      initPromiseRef.current = null;
       setIdeas([]);
+      setHasLoaded(false);
       setIsLoading(false);
       setError(null);
-      return;
+      return Promise.resolve();
     }
 
-    try {
-      setIsLoading(true);
-      setError(null);
-      
-      const today = new Date();
-      today.setHours(0, 0, 0, 0);
+    if (initPromiseRef.current) return initPromiseRef.current;
 
-      // Appwrite returns only tasks this user is permitted to read, but the
-      // collection can still hold more than one page. Page through it so
-      // workspace scoping and migration see every task (bounded for safety).
-      const PAGE_SIZE = 100;
-      const MAX_TASKS = 5000;
-      let allTasks = [];
-      let cursor = null;
+    const run = (async () => {
+      try {
+        setIsLoading(true);
+        setError(null);
 
-      while (allTasks.length < MAX_TASKS) {
-        const queries = [
-          Query.orderDesc("$createdAt"),
-          Query.limit(PAGE_SIZE),
-        ];
-        if (cursor) queries.push(Query.cursorAfter(cursor));
+        const today = new Date();
+        today.setHours(0, 0, 0, 0);
 
-        const response = await databases.listDocuments(
-          DATABASE_ID,
-          COLLECTION_ID,
-          queries
-        );
-        const page = response?.documents || [];
-        allTasks = allTasks.concat(page);
+        // Appwrite returns only tasks this user is permitted to read, but the
+        // collection can still hold more than one page. Page through it so
+        // workspace scoping and migration see every task (bounded for safety).
+        const PAGE_SIZE = 100;
+        const MAX_TASKS = 5000;
+        let allTasks = [];
+        let cursor = null;
 
-        if (page.length < PAGE_SIZE) break;
-        cursor = page[page.length - 1].$id;
-      }
+        while (allTasks.length < MAX_TASKS) {
+          const queries = [
+            Query.orderDesc("$createdAt"),
+            Query.limit(PAGE_SIZE),
+          ];
+          if (cursor) queries.push(Query.cursorAfter(cursor));
 
-      if (allTasks.length >= MAX_TASKS) {
-        console.warn(
-          `Task fetch hit the ${MAX_TASKS}-document safety cap; older tasks may be omitted.`
-        );
-      }
+          const response = await databases.listDocuments(
+            DATABASE_ID,
+            COLLECTION_ID,
+            queries
+          );
+          const page = response?.documents || [];
+          allTasks = allTasks.concat(page);
 
-      setHasPermission(true);
-
-      // Keep incomplete tasks, plus completed tasks completed today. Status
-      // templates also keep recent Done history (30 days) so their Done column
-      // has more than one day of cards. A missing completedAt must not fall
-      // back to $updatedAt: migration and edits bump $updatedAt and would
-      // otherwise resurface old completed tasks.
-      const workspaceState = useWorkspaces.getState();
-      const statusHistoryCutoff = new Date(today);
-      statusHistoryCutoff.setDate(statusHistoryCutoff.getDate() - 30);
-
-      const filteredTasks = allTasks.filter((task) => {
-        if (!task.completed) return true;
-        if (!task.completedAt) return false;
-
-        const completionDate = new Date(task.completedAt);
-        if (Number.isNaN(completionDate.getTime())) return false;
-        if (completionDate >= today) return true;
-
-        const workspace = workspaceState.getWorkspace(
-          effectiveWorkspaceId(task)
-        );
-        if (resolveBoardConfig(workspace).mode !== BOARD_MODES.STATUS) {
-          return false;
+          if (page.length < PAGE_SIZE) break;
+          cursor = page[page.length - 1].$id;
         }
-        return completionDate >= statusHistoryCutoff;
-      });
 
-      const sortedTasks = filteredTasks.sort(
-        (a, b) => new Date(b.$createdAt) - new Date(a.$createdAt)
-      );
+        if (allTasks.length >= MAX_TASKS) {
+          console.warn(
+            `Task fetch hit the ${MAX_TASKS}-document safety cap; older tasks may be omitted.`
+          );
+        }
 
-      setIdeas(sortedTasks);
+        setHasPermission(true);
 
-    } catch (error) {
-      handleError(error);
-      setIdeas([]);
-    } finally {
-      setIsLoading(false);
-    }
+        // Keep incomplete tasks, plus completed tasks completed today. Status
+        // templates also keep recent Done history (30 days) so their Done column
+        // has more than one day of cards. A missing completedAt must not fall
+        // back to $updatedAt: migration and edits bump $updatedAt and would
+        // otherwise resurface old completed tasks.
+        const workspaceState = useWorkspaces.getState();
+        const statusHistoryCutoff = new Date(today);
+        statusHistoryCutoff.setDate(statusHistoryCutoff.getDate() - 30);
+
+        const filteredTasks = allTasks.filter((task) => {
+          if (!task.completed) return true;
+          if (!task.completedAt) return false;
+
+          const completionDate = new Date(task.completedAt);
+          if (Number.isNaN(completionDate.getTime())) return false;
+          if (completionDate >= today) return true;
+
+          const workspace = workspaceState.getWorkspace(
+            effectiveWorkspaceId(task)
+          );
+          if (resolveBoardConfig(workspace).mode !== BOARD_MODES.STATUS) {
+            return false;
+          }
+          return completionDate >= statusHistoryCutoff;
+        });
+
+        const sortedTasks = filteredTasks.sort(
+          (a, b) => new Date(b.$createdAt) - new Date(a.$createdAt)
+        );
+
+        setIdeas(sortedTasks);
+        setHasLoaded(true);
+      } catch (error) {
+        // Keep any tasks already on screen. Mark the initial attempt complete
+        // so consumers do not re-trigger init in a loop on failure.
+        handleError(error);
+        setHasLoaded(true);
+      } finally {
+        setIsLoading(false);
+      }
+    })();
+
+    const tracked = run.finally(() => {
+      if (initPromiseRef.current === tracked) initPromiseRef.current = null;
+    });
+    initPromiseRef.current = tracked;
+    return tracked;
   }, [user, handleError]);
 
   const add = useCallback(async (idea, meta) => {
@@ -605,6 +623,7 @@ export function IdeasProvider(props) {
         toggleComplete, 
         init,
         isLoading,
+        hasLoaded,
         error,
         hasPermission,
         retry: init

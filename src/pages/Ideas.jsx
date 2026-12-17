@@ -1499,8 +1499,6 @@ export function Ideas() {
     };
   }, [isEditModalOpen]);
 
-  const initRef = useRef(false);
-
   const activeFilterCount = selectedTags.length + (timeFilter ? 1 : 0) + (userFilter ? 1 : 0);
 
   // Tasks visible in the current workspace (or all user-facing workspaces).
@@ -1558,17 +1556,20 @@ export function Ideas() {
       return;
     }
 
-    const initialize = async () => {
-      if (!initRef.current) {
-        setIsLoading(true);
-        await ideas.init();
-        initRef.current = true;
-        setIsLoading(false);
-      }
-    };
+    let active = true;
+    if (!ideas.hasLoaded) {
+      setIsLoading(true);
+      Promise.resolve(ideas.init()).finally(() => {
+        if (active) setIsLoading(false);
+      });
+    } else {
+      setIsLoading(false);
+    }
 
-    initialize();
-  }, [navigate, ideas, user]);
+    return () => {
+      active = false;
+    };
+  }, [navigate, user.current, ideas.hasLoaded, ideas.init]);
 
   // Turn due Important Dates into ordinary wish tasks. The deterministic
   // document ID + the materializer's in-flight guard make this safe under
@@ -3397,7 +3398,6 @@ Rules:
                 onManage={() => setIsManageOpen(true)}
                 onSelect={(workspaceId) => {
                   setSearchParams({ workspace: workspaceId }, { replace: true });
-                  ideas.init();
                 }}
               />
               <span
@@ -4300,7 +4300,6 @@ Rules:
           if (workspace?.$id && workspaceDialog?.mode === "create") {
             setSearchParams({ workspace: workspace.$id }, { replace: true });
           }
-          ideas.init();
         }}
       />
 

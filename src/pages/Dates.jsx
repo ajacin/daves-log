@@ -395,7 +395,6 @@ export function Dates() {
             onManage={() => setIsManageOpen(true)}
             onSelect={(workspaceId) => {
               updateParams({ workspace: workspaceId })
-              dates.init()
             }}
           />
 
@@ -594,7 +593,6 @@ export function Dates() {
           if (workspace?.$id && workspaceDialog?.mode === 'create') {
             updateParams({ workspace: workspace.$id })
           }
-          dates.init()
         }}
       />
 
