@@ -13,6 +13,7 @@ jest.mock("../../../netlify/lib/appwrite", () => {
       ideasCollectionId: "ideas",
       workspacesCollectionId: "workspaces",
       listDocuments: jest.fn(),
+      getDocument: jest.fn(),
       createDocument: jest.fn(),
       updateDocument: jest.fn(),
       isConflict: (error) => error.code === 409,
@@ -73,6 +74,7 @@ describe("recurring scheduler run", () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockList({ due: [root()] });
+    appwrite.getDocument.mockResolvedValue(workspace);
     appwrite.createDocument.mockResolvedValue({});
     appwrite.updateDocument.mockResolvedValue({});
   });
@@ -230,38 +232,42 @@ describe("recurring scheduler run", () => {
     );
   });
 
-  test("bounds hourly reads and performs zero writes when nothing is due", async () => {
-    let workspacePages = 0;
-    appwrite.listDocuments.mockImplementation((collectionId, queries) => {
-      if (collectionId === "workspaces") {
-        workspacePages += 1;
-        const size = workspacePages < 3 ? 100 : 50;
-        return Promise.resolve({
-          documents: Array.from({ length: size }, (_, i) => ({
-            $id: `ws-${workspacePages}-${i}`,
-          })),
-        });
-      }
-      if (queries.some((q) => q.startsWith("isNull"))) {
-        return Promise.resolve({ documents: [] });
-      }
-      if (queries.some((q) => q.startsWith("lessThanEqual"))) {
-        return Promise.resolve({ documents: [] });
-      }
-      return Promise.resolve({ documents: [] });
+  test("performs only the two root queries when nothing is due", async () => {
+    if (appwrite.getDocument && appwrite.getDocument.mockReset) {
+      appwrite.getDocument.mockReset();
+    }
+    mockList({ due: [], uninitialized: [] });
+
+    const summary = await scheduler.run(
+      new Date("2026-12-09T12:00:00.000Z")
+    );
+
+    // One uninitialized query + one due query; no workspace table scan.
+    expect(appwrite.listDocuments).toHaveBeenCalledTimes(2);
+    expect(appwrite.getDocument).not.toHaveBeenCalled();
+    expect(appwrite.createDocument).not.toHaveBeenCalled();
+    expect(appwrite.updateDocument).not.toHaveBeenCalled();
+    expect(summary.created).toBe(0);
+    expect(summary.initialized).toBe(0);
+    expect(summary.failed).toBe(0);
+  });
+
+  test("loads each due workspace once and caches it across series", async () => {
+    mockList({
+      due: [
+        root({ $id: "root1", workspaceId: "ws1" }),
+        root({ $id: "root2", workspaceId: "ws1" }),
+      ],
     });
 
     const summary = await scheduler.run(
       new Date("2026-12-09T12:00:00.000Z")
     );
 
-    // 250 workspaces = 3 pages; plus one uninitialized query and one due query.
-    expect(workspacePages).toBe(3);
-    expect(appwrite.listDocuments).toHaveBeenCalledTimes(5);
-    expect(appwrite.createDocument).not.toHaveBeenCalled();
-    expect(appwrite.updateDocument).not.toHaveBeenCalled();
-    expect(summary.created).toBe(0);
-    expect(summary.initialized).toBe(0);
-    expect(summary.failed).toBe(0);
+    expect(summary.created).toBe(4);
+    // Two root queries + one open-occurrence check per series.
+    expect(appwrite.listDocuments).toHaveBeenCalledTimes(4);
+    expect(appwrite.getDocument).toHaveBeenCalledTimes(1);
+    expect(appwrite.getDocument).toHaveBeenCalledWith("workspaces", "ws1");
   });
 });

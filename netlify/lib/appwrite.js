@@ -93,6 +93,12 @@ async function listDocuments(collectionId, queries = []) {
   );
 }
 
+async function getDocument(collectionId, documentId) {
+  return api(
+    `/databases/${DATABASE_ID}/collections/${collectionId}/documents/${documentId}`
+  );
+}
+
 async function createDocument(
   collectionId,
   documentId,
@@ -170,6 +176,7 @@ const appwrite = {
   ideasCollectionId: IDEAS_COLLECTION_ID,
   workspacesCollectionId: WORKSPACES_COLLECTION_ID,
   listDocuments,
+  getDocument,
   createDocument,
   updateDocument,
   isConflict,
