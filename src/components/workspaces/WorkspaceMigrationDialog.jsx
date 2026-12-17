@@ -46,6 +46,13 @@ export function WorkspaceMigrationDialog({ isOpen, onClose, onDone }) {
       return
     }
 
+    // Mirror the migration in the query cache; only refetch if the household
+    // destination could not be resolved locally.
+    const applied = ideas.applyWorkspaceMigration?.(strategy)
+    if (applied === false) {
+      ideas.init?.()
+    }
+
     toast.success('Existing tasks are now organized into workspaces')
     onDone?.()
     onClose()

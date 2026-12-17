@@ -1499,8 +1499,6 @@ export function Ideas() {
     };
   }, [isEditModalOpen]);
 
-  const initRef = useRef(false);
-
   const activeFilterCount = selectedTags.length + (timeFilter ? 1 : 0) + (userFilter ? 1 : 0);
 
   // Tasks visible in the current workspace (or all user-facing workspaces).
@@ -1552,23 +1550,29 @@ export function Ideas() {
     }
   }, [searchParams, workspaces, activeWorkspaceId, setActiveWorkspace]);
 
+  const currentUser = user.current;
+  const ideasHasLoaded = ideas.hasLoaded;
+  const ideasInit = ideas.init;
   useEffect(() => {
-    if (!user.current) {
+    if (!currentUser) {
       navigate("/login");
       return;
     }
 
-    const initialize = async () => {
-      if (!initRef.current) {
-        setIsLoading(true);
-        await ideas.init();
-        initRef.current = true;
-        setIsLoading(false);
-      }
-    };
+    let active = true;
+    if (!ideasHasLoaded) {
+      setIsLoading(true);
+      Promise.resolve(ideasInit()).finally(() => {
+        if (active) setIsLoading(false);
+      });
+    } else {
+      setIsLoading(false);
+    }
 
-    initialize();
-  }, [navigate, ideas, user]);
+    return () => {
+      active = false;
+    };
+  }, [navigate, currentUser, ideasHasLoaded, ideasInit]);
 
   // Turn due Important Dates into ordinary wish tasks. The deterministic
   // document ID + the materializer's in-flight guard make this safe under
@@ -3397,7 +3401,6 @@ Rules:
                 onManage={() => setIsManageOpen(true)}
                 onSelect={(workspaceId) => {
                   setSearchParams({ workspace: workspaceId }, { replace: true });
-                  ideas.init();
                 }}
               />
               <span
@@ -4300,7 +4303,6 @@ Rules:
           if (workspace?.$id && workspaceDialog?.mode === "create") {
             setSearchParams({ workspace: workspace.$id }, { replace: true });
           }
-          ideas.init();
         }}
       />
 
@@ -4337,7 +4339,6 @@ Rules:
         isOpen={Boolean(boardTarget)}
         workspace={boardTarget}
         onClose={() => setBoardTarget(null)}
-        onSaved={() => ideas.init()}
       />
 
       <WorkspaceShareDialog
@@ -4352,14 +4353,12 @@ Rules:
         onClose={() => setDeleteTarget(null)}
         onDeleted={() => {
           setDeleteTarget(null);
-          ideas.init();
         }}
       />
 
       <WorkspaceMigrationDialog
         isOpen={isMigrationOpen}
         onClose={() => setIsMigrationOpen(false)}
-        onDone={() => ideas.init()}
       />
 
       {/* Edit Task Modal — responsive: bottom sheet on small screens, centered sheet on md+ */}

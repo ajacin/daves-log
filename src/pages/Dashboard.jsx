@@ -51,11 +51,13 @@ export function Dashboard () {
     }
   }, [])
 
+  const ideasHasLoaded = ideas.hasLoaded
+  const ideasInit = ideas.init
   useEffect(() => {
-    if (!ideas.current.length) {
-      ideas.init()
+    if (!ideasHasLoaded) {
+      ideasInit()
     }
-  }, [ideas])
+  }, [ideasHasLoaded, ideasInit])
 
   const snapshot = useMemo(() => {
     const today = new Date()

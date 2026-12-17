@@ -5,8 +5,7 @@ import App from "./App";
 import reportWebVitals from "./reportWebVitals";
 import { BrowserRouter } from "react-router-dom";
 import { UserProvider } from "./lib/context/user";
-import { IdeasProvider } from "./lib/context/ideas";
-import { BabyActivitiesProvider } from "./lib/context/activities";
+import { AppQueryProvider } from "./lib/query/QueryProvider";
 import TimeAgo from "javascript-time-ago";
 import { registerServiceWorker } from "./serviceWorkerRegistration";
 
@@ -23,12 +22,10 @@ root.render(
   <React.StrictMode>
     <BrowserRouter>
       <UserProvider>
-        <IdeasProvider>
-          <BabyActivitiesProvider>
-            <App />
-            <Toaster position="top-center" />
-          </BabyActivitiesProvider>
-        </IdeasProvider>
+        <AppQueryProvider>
+          <App />
+          <Toaster position="top-center" />
+        </AppQueryProvider>
       </UserProvider>
     </BrowserRouter>
   </React.StrictMode>

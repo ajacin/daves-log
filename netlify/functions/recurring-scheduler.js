@@ -108,23 +108,32 @@ function seriesAnchorDate(root, fallbackDate) {
   );
 }
 
-async function loadWorkspaces() {
-  const map = new Map();
-  let offset = 0;
+/**
+ * Fetch workspace rows only for series that actually need to create an
+ * occurrence, and cache them for the rest of the run. Previously every hourly
+ * run paged the entire workspaces table even when nothing was due.
+ */
+function createWorkspaceLoader() {
+  const cache = new Map();
 
-  while (offset < 2000) {
-    const page = await appwrite.listDocuments(
-      appwrite.workspacesCollectionId,
-      [query.limit(100), query.offset(offset)]
-    );
-    const documents = page.documents || [];
-    documents.forEach((document) => map.set(document.$id, document));
+  return async function getWorkspace(workspaceId) {
+    if (cache.has(workspaceId)) return cache.get(workspaceId);
 
-    if (documents.length < 100) break;
-    offset += 100;
-  }
-
-  return map;
+    try {
+      const workspace = await appwrite.getDocument(
+        appwrite.workspacesCollectionId,
+        workspaceId
+      );
+      cache.set(workspaceId, workspace);
+      return workspace;
+    } catch (error) {
+      if (error.status === 404 || error.code === 404) {
+        cache.set(workspaceId, null);
+        return null;
+      }
+      throw error;
+    }
+  };
 }
 
 async function listRoots(queries) {
@@ -219,7 +228,7 @@ async function hasOpenOccurrence(root) {
   return (page.documents || []).length > 0;
 }
 
-async function processRoot(root, workspaces, now, summary) {
+async function processRoot(root, getWorkspace, now, summary) {
   if (!isRecurrenceRule(root.recurrence)) {
     throw new Error(`unsupported recurrence "${root.recurrence}"`);
   }
@@ -263,7 +272,7 @@ async function processRoot(root, workspaces, now, summary) {
     throw new Error("series has no workspaceId and no userId");
   }
 
-  const workspace = workspaces.get(workspaceId);
+  const workspace = await getWorkspace(workspaceId);
   if (!workspace) {
     throw new Error(`workspace "${workspaceId}" not found`);
   }
@@ -332,7 +341,7 @@ async function run(now = new Date()) {
   // on `T + 1`. Each root is still checked against its own local today.
   const maxDueDate = addDays(utcToday, 1);
 
-  const workspaces = await loadWorkspaces();
+  const getWorkspace = createWorkspaceLoader();
 
   const uninitialized = await listRoots([
     query.equal("isSeriesRoot", [true]),
@@ -368,7 +377,7 @@ async function run(now = new Date()) {
       break;
     }
     try {
-      await processRoot(root, workspaces, now, summary);
+      await processRoot(root, getWorkspace, now, summary);
     } catch (error) {
       summary.failed += 1;
       console.error(

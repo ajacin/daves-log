@@ -187,10 +187,9 @@ export async function flushShoppingSync (userId, ideas) {
     }
   }
 
-  if (synced > 0) {
-    await ideas.init()
-    await cacheShoppingFromServer(userId, ideas.current)
-  }
+  // Each add/update/remove already updates IdeasProvider state from its write
+  // response, and the hook re-caches when that state changes. Do not re-read
+  // the whole task collection just to flush offline shopping changes.
 
   return { synced, failed }
 }

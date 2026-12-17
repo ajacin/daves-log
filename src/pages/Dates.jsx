@@ -395,7 +395,6 @@ export function Dates() {
             onManage={() => setIsManageOpen(true)}
             onSelect={(workspaceId) => {
               updateParams({ workspace: workspaceId })
-              dates.init()
             }}
           />
 
@@ -594,7 +593,6 @@ export function Dates() {
           if (workspace?.$id && workspaceDialog?.mode === 'create') {
             updateParams({ workspace: workspace.$id })
           }
-          dates.init()
         }}
       />
 
@@ -633,16 +631,12 @@ export function Dates() {
         isOpen={Boolean(deleteTarget)}
         workspace={deleteTarget}
         onClose={() => setDeleteTarget(null)}
-        onDeleted={() => {
-          setDeleteTarget(null)
-          dates.init()
-        }}
+        onDeleted={() => setDeleteTarget(null)}
       />
 
       <WorkspaceMigrationDialog
         isOpen={isMigrationOpen}
         onClose={() => setIsMigrationOpen(false)}
-        onDone={() => dates.init()}
       />
     </div>
   )

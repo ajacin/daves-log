@@ -95,6 +95,13 @@ export function WorkspaceDeleteDialog({ isOpen, workspace, onClose, onDeleted })
       return
     }
 
+    // Update the cached tasks locally instead of re-reading the collection.
+    const effectiveStrategy = taskCount > 0 ? strategy : 'delete-tasks'
+    ideas.applyWorkspaceDeletion?.(
+      workspace.$id,
+      effectiveStrategy === 'move' && needsDestination ? destinationId : null
+    )
+
     toast.success(`Deleted "${workspace.name}"`)
     onDeleted?.()
     onClose()

@@ -47,14 +47,21 @@ export function UserProvider(props) {
     try {
       await account.deleteSession("current");
 
-      // Do not leave the previous account's offline shopping data on a shared
-      // device. The cache is also user-scoped, so this is defense in depth.
+      // Do not leave the previous account's offline shopping data or persisted
+      // TanStack Query cache on a shared device. Both are user-scoped, so this
+      // is defense in depth.
       if (user?.$id) {
         try {
           const { deleteOfflineDatabase } = await import("../offline/db");
           await deleteOfflineDatabase(user.$id);
         } catch {
           /* offline data is best-effort */
+        }
+        try {
+          const { deleteUserQueryCache } = await import("../query/storage");
+          await deleteUserQueryCache(user.$id);
+        } catch {
+          /* persisted query cache cleanup is best-effort */
         }
       }
 

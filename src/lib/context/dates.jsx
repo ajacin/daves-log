@@ -2,9 +2,9 @@ import {
   createContext,
   useCallback,
   useContext,
-  useEffect,
   useState,
 } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { databases } from '../appwrite'
 import { ID, Query } from 'appwrite'
 import { useUser } from './user'
@@ -12,6 +12,8 @@ import { useWorkspaces } from './workspaces'
 import { logAction } from '../activityLogger'
 import { ALL_WORKSPACES_ID } from '../constants/workspaces'
 import { importantDatePermissions } from '../workspaces/permissions'
+import { dateQueryKey } from '../query/keys'
+import { isPermissionError } from '../query/errors'
 import {
   EVENT_TYPES,
   clampLeadDays,
@@ -120,6 +122,45 @@ const INERT_DATES = {
   retry: async () => {},
 }
 
+/**
+ * Fetch all active important dates in monthDay order. At module scope so
+ * React Query can dedupe concurrent callers through a single cache entry.
+ */
+export async function fetchImportantDates() {
+  let allDates = []
+  let cursor = null
+
+  while (allDates.length < MAX_DATES) {
+    const queries = [
+      Query.equal('active', true),
+      Query.orderAsc('monthDay'),
+      Query.limit(PAGE_SIZE),
+    ]
+    if (cursor) queries.push(Query.cursorAfter(cursor))
+
+    const response = await databases.listDocuments(
+      DATES_DATABASE_ID,
+      DATES_COLLECTION_ID,
+      queries
+    )
+    const page = response?.documents || []
+    allDates = allDates.concat(page)
+
+    if (page.length < PAGE_SIZE) break
+    cursor = page[page.length - 1].$id
+  }
+
+  if (allDates.length >= MAX_DATES) {
+    console.warn(
+      `Important dates fetch hit the ${MAX_DATES}-document safety cap.`
+    )
+  }
+
+  return allDates
+}
+
+const EMPTY_DATES = []
+
 const DatesContext = createContext(INERT_DATES)
 
 export function useDates() {
@@ -127,78 +168,84 @@ export function useDates() {
 }
 
 export function DatesProvider({ children }) {
-  const [dates, setDates] = useState([])
-  const [isLoading, setIsLoading] = useState(true)
-  const [error, setError] = useState(null)
-  const [hasPermission, setHasPermission] = useState(true)
   const { current: user } = useUser()
+  const userId = user?.$id || null
+  const queryClient = useQueryClient()
+  const [mutationError, setMutationError] = useState(null)
+  const [mutationDenied, setMutationDenied] = useState(false)
 
   const isConfigured = Boolean(DATES_DATABASE_ID && DATES_COLLECTION_ID)
 
+  const dateQuery = useQuery({
+    queryKey: dateQueryKey(userId),
+    queryFn: fetchImportantDates,
+    enabled: Boolean(isConfigured && userId),
+  })
+
+  const dates = dateQuery.data || EMPTY_DATES
+  const queryDenied = isPermissionError(dateQuery.error)
+  const hasPermission = !mutationDenied && !queryDenied
+  const queryErrorMessage =
+    dateQuery.error && !queryDenied
+      ? dateQuery.error.message || 'Request failed'
+      : null
+  const error = mutationError ?? queryErrorMessage
+  const isLoading = Boolean(isConfigured && userId) && dateQuery.status === 'pending'
+
   const handleError = useCallback((operationError) => {
     console.error('Important dates operation error:', operationError)
-    if (
-      operationError.code === 403 ||
-      operationError.message?.toLowerCase().includes('permission denied') ||
-      operationError.message?.toLowerCase().includes('not authorized')
-    ) {
-      setHasPermission(false)
-      setError(null)
+    if (isPermissionError(operationError)) {
+      setMutationDenied(true)
+      setMutationError(null)
     } else {
-      setError(operationError.message)
+      setMutationError(operationError?.message || 'Request failed')
     }
   }, [])
 
-  const init = useCallback(async () => {
-    if (!isConfigured || !user) {
-      setDates([])
-      setIsLoading(false)
-      setError(null)
-      return
+  const getCachedDates = useCallback(() => {
+    if (!userId) return EMPTY_DATES
+    return queryClient.getQueryData(dateQueryKey(userId)) || EMPTY_DATES
+  }, [queryClient, userId])
+
+  const updateDatesCache = useCallback(
+    (updater) => {
+      if (!userId) return
+      queryClient.setQueryData(dateQueryKey(userId), (previous) =>
+        updater(previous || EMPTY_DATES)
+      )
+    },
+    [queryClient, userId]
+  )
+
+  // Refresh through the shared cache entry. Concurrent callers join the
+  // in-flight fetch instead of issuing duplicate reads.
+  const init = useCallback(() => {
+    if (!isConfigured || !userId) {
+      setMutationDenied(false)
+      setMutationError(null)
+      return Promise.resolve()
     }
 
-    try {
-      setIsLoading(true)
-      setError(null)
-
-      let allDates = []
-      let cursor = null
-
-      while (allDates.length < MAX_DATES) {
-        const queries = [
-          Query.equal('active', true),
-          Query.orderAsc('monthDay'),
-          Query.limit(PAGE_SIZE),
-        ]
-        if (cursor) queries.push(Query.cursorAfter(cursor))
-
-        const response = await databases.listDocuments(
-          DATES_DATABASE_ID,
-          DATES_COLLECTION_ID,
-          queries
-        )
-        const page = response?.documents || []
-        allDates = allDates.concat(page)
-
-        if (page.length < PAGE_SIZE) break
-        cursor = page[page.length - 1].$id
-      }
-
-      if (allDates.length >= MAX_DATES) {
-        console.warn(
-          `Important dates fetch hit the ${MAX_DATES}-document safety cap.`
-        )
-      }
-
-      setHasPermission(true)
-      setDates(allDates)
-    } catch (operationError) {
-      handleError(operationError)
-      setDates([])
-    } finally {
-      setIsLoading(false)
-    }
-  }, [handleError, isConfigured, user])
+    return queryClient
+      .query({
+        queryKey: dateQueryKey(userId),
+        queryFn: fetchImportantDates,
+        staleTime: 0,
+      })
+      .then(() => {
+        setMutationDenied(false)
+        setMutationError(null)
+      })
+      .catch((operationError) => {
+        console.error('Important dates operation error:', operationError)
+        if (isPermissionError(operationError)) {
+          setMutationDenied(true)
+          setMutationError(null)
+        } else {
+          setMutationError(operationError?.message || null)
+        }
+      })
+  }, [isConfigured, userId, queryClient])
 
   const add = useCallback(
     async (input, meta) => {
@@ -240,7 +287,7 @@ export function DatesProvider({ children }) {
           permissions
         )
 
-        setDates((previous) => [created, ...previous])
+        updateDatesCache((previous) => [created, ...previous])
         logAction({
           action: 'task_created',
           taskId: created.$id,
@@ -261,7 +308,7 @@ export function DatesProvider({ children }) {
         }
       }
     },
-    [hasPermission, handleError, isConfigured, user]
+    [hasPermission, handleError, isConfigured, user, updateDatesCache]
   )
 
   const update = useCallback(
@@ -273,7 +320,7 @@ export function DatesProvider({ children }) {
         return { ok: false, error: 'You do not have permission to edit dates' }
       }
 
-      const existing = dates.find((entry) => entry.$id === id)
+      const existing = getCachedDates().find((entry) => entry.$id === id)
       if (!existing) return { ok: false, error: 'Date not found' }
 
       try {
@@ -305,7 +352,7 @@ export function DatesProvider({ children }) {
           permissions
         )
 
-        setDates((previous) => {
+        updateDatesCache((previous) => {
           const next = response.active === false
             ? previous.filter((entry) => entry.$id !== id)
             : previous.map((entry) => (entry.$id === id ? response : entry))
@@ -332,7 +379,7 @@ export function DatesProvider({ children }) {
         }
       }
     },
-    [dates, hasPermission, handleError, isConfigured, user]
+    [getCachedDates, updateDatesCache, hasPermission, handleError, isConfigured, user]
   )
 
   const archive = useCallback(
@@ -349,7 +396,7 @@ export function DatesProvider({ children }) {
         return { ok: false, error: 'You do not have permission to delete dates' }
       }
 
-      const existing = dates.find((entry) => entry.$id === id)
+      const existing = getCachedDates().find((entry) => entry.$id === id)
       if (!existing) return { ok: false, error: 'Date not found' }
 
       try {
@@ -358,7 +405,9 @@ export function DatesProvider({ children }) {
           DATES_COLLECTION_ID,
           id
         )
-        setDates((previous) => previous.filter((entry) => entry.$id !== id))
+        updateDatesCache((previous) =>
+          previous.filter((entry) => entry.$id !== id)
+        )
 
         logAction({
           action: 'task_deleted',
@@ -380,12 +429,8 @@ export function DatesProvider({ children }) {
         }
       }
     },
-    [dates, hasPermission, handleError, isConfigured, user]
+    [getCachedDates, updateDatesCache, hasPermission, handleError, isConfigured, user]
   )
-
-  useEffect(() => {
-    init()
-  }, [init])
 
   return (
     <DatesContext.Provider
